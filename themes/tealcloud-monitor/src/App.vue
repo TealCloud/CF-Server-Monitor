@@ -41,7 +41,7 @@ const viewProps = computed(() => route.name === 'server' ? {
   locale: locale.value,
 } : {
   servers: state.servers,
-  stats: state.stats,
+  configs: state.dashboardConfigs,
   config: state.config,
   loading: state.loading,
   error: state.error,
@@ -80,18 +80,18 @@ onBeforeUnmount(() => monitor.dispose())
 
 <template>
   <a class="skip-link" href="#main-content" @click.prevent="focusMain">{{ labels.skip }}</a>
-  <div class="site-shell">
+  <div class="site-shell" :class="{ 'site-shell--dashboard': route.name === 'dashboard' }">
     <div v-if="background" class="site-background" :style="{ backgroundImage: `url(${JSON.stringify(background)})` }" aria-hidden="true"></div>
     <header class="site-header">
       <nav class="site-nav" :aria-label="labels.menu">
         <RouterLink class="overview-link" :to="{ name: 'dashboard' }" :aria-label="labels.overview" :title="labels.overview">
-          <Activity :size="17" aria-hidden="true" />
+          <Activity :size="19" aria-hidden="true" />
           <span>{{ labels.overview }}</span>
         </RouterLink>
         <RouterLink class="wordmark" :to="{ name: 'dashboard' }" :title="title">{{ title }}</RouterLink>
         <div class="nav-actions">
           <a class="icon-button" :href="state.adminUrl || '/admin#/admin'" :aria-label="labels.admin" :title="labels.admin">
-            <Settings :size="18" aria-hidden="true" />
+            <Settings :size="20" aria-hidden="true" />
           </a>
           <button
             type="button"
@@ -102,7 +102,7 @@ onBeforeUnmount(() => monitor.dispose())
             :aria-pressed="theme === 'dark'"
             @click="switchTheme"
           >
-            <component :is="theme === 'dark' ? Sun : Moon" :key="theme" :class="{ 'theme-spin': themeHasChanged }" :size="19" aria-hidden="true" />
+            <component :is="theme === 'dark' ? Sun : Moon" :key="theme" :class="{ 'theme-spin': themeHasChanged }" :size="20" aria-hidden="true" />
           </button>
         </div>
       </nav>

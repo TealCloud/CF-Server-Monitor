@@ -5,7 +5,6 @@ import { createRealtime } from './realtime.js';
 const DEFAULT_HOURS = 0.167;
 const HISTORY_HOURS = [DEFAULT_HOURS, 0.5, 1, 6, 12, 24, 48, 96, 168];
 const SERVER_ID = /^[\w.:-]{1,64}$/;
-const STATS_FIELDS = ['total', 'online', 'offline', 'globalSpeedIn', 'globalSpeedOut', 'globalNetTx', 'globalNetRx'];
 const LIVE_FIELDS = new Set([
   'cpu', 'ram_total', 'ram_used', 'swap_total', 'swap_used', 'disk_total', 'disk_used', 'disk',
   'gpu_info', 'load_avg', 'net_in_speed', 'net_out_speed', 'net_rx', 'net_tx',
@@ -39,19 +38,13 @@ function consolidateSample(update, messageTimestamp, previous, server) {
   return patch.last_updated ? patch : null;
 }
 
-function getStats(sources) {
-  return Object.fromEntries(STATS_FIELDS.map(field => [field,
-    sources.reduce((sum, source) => sum + (Number(source.list?.stats[field]) || 0), 0),
-  ]));
-}
-
 export function createMonitor() {
   const sources = getSources();
   const lifetime = new AbortController();
   const state = reactive({
     config: null,
     servers: [],
-    stats: getStats([]),
+    dashboardConfigs: {},
     server: null,
     history: [],
     hours: DEFAULT_HOURS,
@@ -243,7 +236,6 @@ export function createMonitor() {
     source.list = {
       servers,
       byId: new Map(servers.map(server => [server.id, server])),
-      stats: result.stats ?? {},
       sysConfig: result.sysConfig ?? {},
     };
     source.listError = null;
@@ -274,7 +266,10 @@ export function createMonitor() {
       await Promise.all(targets.map(source => loadList(source, force)));
       if (signal.aborted) return;
       syncList(targets);
-      state.stats = getStats(targets);
+      state.dashboardConfigs = Object.fromEntries(targets.map(source => [source.index, {
+        ...source.config,
+        ...source.list?.sysConfig,
+      }]));
       for (const source of targets) {
         if (source.listError && !handleAccessError(source.listError, source)) {
           state.error ||= source.listError.message;

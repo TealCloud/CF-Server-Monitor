@@ -50,16 +50,21 @@ export function formatNumber(value, locale = 'en', digits = 1) {
   return formatters.get(key).format(number)
 }
 
-export function formatBytes(value, locale = 'en', perSecond = false) {
+export function byteAmount(value, locale = 'en', perSecond = false) {
   const bytes = numeric(value)
-  if (bytes == null || bytes < 0) return '—'
+  if (bytes == null || bytes < 0) return null
   let amount = bytes
   let unit = 0
   while (amount >= 1024 && unit < byteUnits.length - 1) {
     amount /= 1024
     unit += 1
   }
-  return formatNumber(amount, locale) + ' ' + byteUnits[unit] + (perSecond ? '/s' : '')
+  return { value: formatNumber(amount, locale), unit: byteUnits[unit] + (perSecond ? '/s' : '') }
+}
+
+export function formatBytes(value, locale = 'en', perSecond = false) {
+  const amount = byteAmount(value, locale, perSecond)
+  return amount ? amount.value + ' ' + amount.unit : '—'
 }
 
 export function megabytes(value) {

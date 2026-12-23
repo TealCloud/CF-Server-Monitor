@@ -57,14 +57,27 @@ function fixtureServers(language) {
     region: 'JP',
     os: 'Ubuntu 24.04',
     cpu: 24,
+    cpu_cores: 4,
+    load_avg: '0.8 0.54 0.33',
+    ip_v4: 1,
+    ip_v6: 1,
+    boot_time: now - 5 * 86_400_000,
+    expire_date: '2027-08-25',
+    price: '117.00',
+    billing_cycle: 'quarter',
+    currency: '¥',
     ram_used: 2475,
     ram_total: 8192,
     disk_used: 18022,
     disk_total: 51200,
     net_in_speed: 160152,
     net_out_speed: 71024,
-    net_in: 71567352,
-    net_out: 35728512,
+    net_rx: 8.5 * 1024 ** 3,
+    net_tx: 10.25 * 1024 ** 3,
+    net_rx_monthly: 1.25 * 1024 ** 3,
+    net_tx_monthly: 2.5 * 1024 ** 3,
+    traffic_limit: 1000,
+    traffic_calc_type: 'max',
     online: true,
     last_updated: now,
     ping: [
@@ -86,7 +99,14 @@ function fixtureServers(language) {
     name: 'Frankfurt Archive',
     server_group: language === 'zh' ? '欧洲' : 'Europe',
     region: 'DE',
+    os: 'Debian 12',
     cpu: 18,
+    net_rx: 5.25 * 1024 ** 3,
+    net_tx: 3.75 * 1024 ** 3,
+    price: '12.00',
+    billing_cycle: 'year',
+    currency: '€',
+    traffic_limit: null,
     net_in_speed: 2536,
     net_out_speed: 1280,
     online: false,
@@ -118,7 +138,7 @@ function fixtureHistory() {
   }));
 }
 
-export async function startProbeFixture({ isPublic = true, turnstile = false, crossOrigin = false, language = 'en' } = {}) {
+export async function startProbeFixture({ isPublic = true, turnstile = false, crossOrigin = false, language = 'en', showMetadata = true } = {}) {
   const originalHtml = await readFile(resolve(distribution, 'index.html'), 'utf8');
   const requests = [];
   const connections = [];
@@ -199,7 +219,10 @@ export async function startProbeFixture({ isPublic = true, turnstile = false, cr
       sendData(response, {
         servers,
         stats: { total: 2, online: 1, offline: 1 },
-        sysConfig: { show_three_net_details: true },
+        sysConfig: {
+          show_price: showMetadata, show_expire: showMetadata, show_tf: showMetadata,
+          show_three_net_details: true,
+        },
       });
     } else if (path === '/api/server' && servers.some((server) => server.id === id)) {
       sendData(response, servers.find((server) => server.id === id));
@@ -306,11 +329,11 @@ export async function startProbeFixture({ isPublic = true, turnstile = false, cr
     strayRequests,
     invalidateVerification() { verification += 1; },
     failNext(path, status) { nextFailure = { path, status }; },
-    sendMetric(entry, cpu) {
+    sendMetric(entry, cpu, network = {}) {
       const now = Date.now();
       entry.socket.send(JSON.stringify({
         type: 'batchUpdate', ts: now,
-        updates: [{ serverId: primaryServerId, samples: [{ ts: now, data: { cpu, last_updated: now } }] }],
+        updates: [{ serverId: primaryServerId, samples: [{ ts: now, data: { ...network, cpu, last_updated: now } }] }],
       }));
     },
     async close() {

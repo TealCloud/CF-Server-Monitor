@@ -198,10 +198,36 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
     await dashboardReady(page, fixture);
     await page.getByRole('heading', { name: '服务器概览' }).waitFor();
     assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
-    await capturePreview(page, 'light', { fullPage: true });
+    const overview = page.locator('.dashboard-summary');
+    assert.deepEqual(await overview.locator('.summary-label').allTextContents(), ['实时带宽', '累计流量', '资产概览']);
+    assert.deepEqual(await overview.locator('.node-counts dd').allTextContents(), ['2', '1', '1']);
+    assert.match(await overview.locator('.traffic .summary-value').innerText(), /27\.8\s+GiB/);
+    assert.match(await overview.locator('.assets .summary-value').innerText(), /CNY\s*39\.00\s*EUR\s*1\.00/);
+    const card = page.getByRole('article', { name: primaryServerName });
+    assert.match(await card.locator('.quota').innerText(), /997\.5 GiB[\s\S]*2\.5 GiB \/ 1,000 GiB/);
+    assert.equal(await card.getByText('IPv6', { exact: true }).count(), 1);
+    assert.equal(await card.getByText('到期', { exact: true }).count(), 1);
+    await page.getByRole('button', { name: '亚太' }).click();
+    assert.equal(await page.locator('.server-card').count(), 1);
+    await page.getByRole('button', { name: '全部节点' }).click();
+    assert.equal(await page.locator('.server-card').count(), 2);
+    const nav = page.getByRole('navigation');
+    assert.equal(Math.round((await nav.boundingBox()).height), 64);
+    const toggle = page.getByRole('button', { name: '切换到夜间主题' });
+    const baseline = await toggle.evaluate(button => getComputedStyle(button).backgroundColor);
+    await toggle.hover();
+    await page.waitForFunction(background => getComputedStyle(document.querySelector('.theme-toggle')).backgroundColor !== background, baseline);
+    await page.mouse.move(1, 1);
+    await capturePreview(page, 'cards-light', { fullPage: true });
     await page.getByRole('button', { name: '切换到夜间主题' }).click();
     await page.locator('html[data-theme="dark"]').waitFor();
-    await capturePreview(page, 'dark', { fullPage: true });
+    await page.mouse.move(1, 1);
+    await capturePreview(page, 'cards-dark', { fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Cards overflow the mobile viewport');
+    assert.ok(await page.locator('.wordmark').evaluate(title => title.scrollWidth <= title.clientWidth), 'Mobile title is clipped');
+    await capturePreview(page, 'cards-mobile', { fullPage: true });
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     await detailReady(page, fixture);
     await page.locator('.metric-chart svg').first().waitFor();
@@ -209,6 +235,18 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
     await capturePreview(page, 'detail');
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Detail overflows the mobile viewport');
+  });
+});
+
+test('dashboard honors visibility settings for price, expiration, and traffic quotas', { timeout: 30_000 }, async () => {
+  await runScenario({ showMetadata: false }, async ({ page, fixture }) => {
+    await page.goto(fixture.themeURL);
+    await dashboardReady(page, fixture);
+    await page.getByText('Prices are private', { exact: true }).waitFor();
+    assert.equal(await page.locator('.quota').count(), 0);
+    const card = page.getByRole('article', { name: primaryServerName });
+    assert.equal(await card.getByText('Expires', { exact: true }).count(), 0);
+    assert.equal(await card.getByText('Cost', { exact: true }).count(), 0);
   });
 });
 
@@ -244,17 +282,18 @@ test('public dashboard and detail use scoped live updates, one initial list, and
     await page.goto(fixture.themeURL);
     const initial = await dashboardReady(page, fixture);
     await page.getByRole('link', { name: 'Powered by CF Server Monitor' }).waitFor();
-    const probes = serverLink(page).locator('.node-probes');
+    const probes = page.locator('.server-card').filter({ has: serverLink(page) }).locator('.node-probes');
     assert.equal(await probes.locator('li').count(), 2);
-    assert.equal(await probes.getByText('Timeout', { exact: true }).count(), 1);
-    assert.equal(await probes.getByText('0%', { exact: true }).count(), 2);
+    assert.equal(await probes.locator('.probe-value').filter({ hasText: /Timeout$/ }).count(), 1);
+    assert.equal(await probes.locator('.probe-value').filter({ hasText: /\s0%$/ }).count(), 2);
     await checkPalettes(page);
     assert.equal(calls(fixture, '/api/config').length, 1);
     assert.equal(calls(fixture, '/api/servers').length, 1);
     assert.equal(calls(fixture, '/api/history/all').length, 0);
     assert.ok(fixture.requests.every(({ authorized, fresh, verified }) => !authorized && !fresh && !verified));
 
-    fixture.sendMetric(initial, 74);
+    fixture.sendMetric(initial, 74, { net_in_speed: 8192, net_out_speed: 4096 });
+    await page.locator('.summary-panel.bandwidth').getByText('12', { exact: true }).waitFor();
     await page.getByText(/^74(?:\.0+)?\s*%$/).first().waitFor();
     await detailReady(page, fixture);
     await until(() => initial.closed, 'Dashboard connection remained open after route change');
