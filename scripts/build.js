@@ -31,4 +31,14 @@ if (fs.existsSync(indexHtmlPath)) {
   console.log('Renamed index.html → dashboard.html');
 }
 
+// Keep the native dashboard bundle for the management route.
+const themeDir = path.join(rootDir, 'themes', 'tealcloud-monitor');
+const themeDist = path.join(themeDir, 'dist');
+const themeAssets = 'tealcloud-monitor-assets';
+console.log('Building TealCloud Monitor...');
+execSync('npm ci --include=dev --no-audit --no-fund', { cwd: themeDir, stdio: 'inherit' });
+execSync('npm run build:worker', { cwd: themeDir, stdio: 'inherit' });
+fs.copyFileSync(path.join(themeDist, 'index.html'), path.join(distDir, 'tealcloud-monitor.html'));
+fs.copySync(path.join(themeDist, themeAssets), path.join(distDir, themeAssets));
+
 console.log('Build complete!');

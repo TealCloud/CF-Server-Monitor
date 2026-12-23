@@ -28,7 +28,7 @@ async function loadFrontendFiles(env) {
 
     if (env.ASSETS) {
       try {
-        const mainFiles = ['dashboard.html'];
+        const mainFiles = ['dashboard.html', 'tealcloud-monitor.html'];
         for (const filename of mainFiles) {
           try {
             const res = await env.ASSETS.fetch(new Request(`http://static/${filename}`));
@@ -524,7 +524,8 @@ export async function serveFrontend(request, env, settings = null) {
     return buildPreviewUnauthorizedResponse(request);
   }
 
-  if (!shouldUseBuiltinFrontend(path) && effectiveThemeUrl) {
+  const builtin = shouldUseBuiltinFrontend(path);
+  if (!builtin && effectiveThemeUrl) {
     const themeHtml = await loadThemeIndex(effectiveThemeUrl);
     if (themeHtml) {
       return buildHtmlResponse(themeHtml, settings, request, env, previewThemeUrl);
@@ -533,7 +534,7 @@ export async function serveFrontend(request, env, settings = null) {
   }
 
   const files = await loadFrontendFiles(env);
-  const html = files['dashboard.html'];
+  const html = (!builtin && files['tealcloud-monitor.html']) || files['dashboard.html'];
 
   if (html) {
     return buildHtmlResponse(html, settings, request, env);
