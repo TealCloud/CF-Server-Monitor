@@ -117,11 +117,13 @@ function getEnvApiBases(env) {
   return parseCspOrigins(env?.API_BASE || '');
 }
 
-function injectAppearanceSettings(html, settings, env = {}) {
+function injectAppearanceSettings(html, settings, env, useThemeBranding) {
   let modifiedHtml = stripCspMeta(html);
 
-  modifiedHtml = injectTitle(modifiedHtml, settings.site_title || DEFAULT_SITE_TITLE);
-  modifiedHtml = injectFavicon(modifiedHtml, settings.favicon);
+  if (!useThemeBranding) {
+    modifiedHtml = injectTitle(modifiedHtml, settings.site_title || DEFAULT_SITE_TITLE);
+    modifiedHtml = injectFavicon(modifiedHtml, settings.favicon);
+  }
 
   const envApiBases = getEnvApiBases(env);
   modifiedHtml = injectApiBase(modifiedHtml, envApiBases);
@@ -427,8 +429,8 @@ async function loadThemeIndex(themeUrl) {
   return normalizeThemeAssetUrls(await response.text());
 }
 
-function buildHtmlResponse(html, settings, request, env = {}, previewThemeUrl = '') {
-  const rendered = injectAppearanceSettings(html, settings, env);
+function buildHtmlResponse(html, settings, request, env, { previewThemeUrl = '', useThemeBranding = false } = {}) {
+  const rendered = injectAppearanceSettings(html, settings, env, useThemeBranding);
   const headers = new Headers({
     'Content-Type': 'text/html;charset=UTF-8',
     'X-Content-Type-Options': 'nosniff',
@@ -528,16 +530,17 @@ export async function serveFrontend(request, env, settings = null) {
   if (!builtin && effectiveThemeUrl) {
     const themeHtml = await loadThemeIndex(effectiveThemeUrl);
     if (themeHtml) {
-      return buildHtmlResponse(themeHtml, settings, request, env, previewThemeUrl);
+      return buildHtmlResponse(themeHtml, settings, request, env, { previewThemeUrl });
     }
     return buildThemeIndexErrorResponse();
   }
 
   const files = await loadFrontendFiles(env);
-  const html = (!builtin && files['tealcloud-monitor.html']) || files['dashboard.html'];
+  const bundledTheme = !builtin && files['tealcloud-monitor.html'];
+  const html = bundledTheme || files['dashboard.html'];
 
   if (html) {
-    return buildHtmlResponse(html, settings, request, env);
+    return buildHtmlResponse(html, settings, request, env, { useThemeBranding: Boolean(bundledTheme) });
   }
 
   return new Response('Frontend not available. Please build the frontend first with `npm run build:frontend`.', {

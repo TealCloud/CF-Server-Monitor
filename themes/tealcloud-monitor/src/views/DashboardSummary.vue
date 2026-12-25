@@ -1,10 +1,11 @@
 <script setup>
 import { computed } from 'vue'
-import { ArrowDown, ArrowUp, Banknote, Gauge, HardDrive } from 'lucide-vue-next'
-import { normalizeFinanceCurrency } from '../../../../src/frontend/utils/finance.js'
+import { ArrowDown, ArrowUp, Banknote, Gauge, HardDrive, Server } from 'lucide-vue-next'
+import { getReferenceExchangeRates, normalizeFinanceCurrency } from '../../../../src/frontend/utils/finance.js'
 import {
   detectBillingCycle, detectCurrencySymbol, getBillingCycleOption, isEnabledFlag, normalizePrice,
 } from '../../../../src/frontend/utils/server.js'
+import TrafficDirectionIcon from '../components/TrafficDirectionIcon.vue'
 import { byteAmount, formatBytes, formatNumber, isOnline, numeric } from '../metrics.js'
 
 const props = defineProps({
@@ -15,6 +16,8 @@ const props = defineProps({
   now: { type: Number, required: true },
   ready: Boolean,
 })
+
+const exchangeRates = getReferenceExchangeRates()
 
 const topline = computed(() => {
   const totals = { online: 0, down: 0, up: 0, inbound: 0, outbound: 0 }
@@ -30,14 +33,27 @@ const topline = computed(() => {
   return totals
 })
 
+const nodeStatus = computed(() => {
+  const total = props.servers.length
+  const online = topline.value.online
+  const segmentCount = Math.min(total, 24)
+  const onlineSegments = segmentCount ? online / total * segmentCount : 0
+  const segments = Array.from({ length: segmentCount }, (_, index) => {
+    return 100 * Math.max(0, Math.min(1, onlineSegments - index))
+  })
+  return { total, online, segments }
+})
+
 const metrics = computed(() => [
   {
     key: 'bandwidth', label: props.labels.bandwidth, icon: Gauge, rate: true,
     up: topline.value.up, down: topline.value.down,
+    upLabel: props.labels.send, downLabel: props.labels.receive,
   },
   {
     key: 'traffic', label: props.labels.cumulativeTraffic, icon: HardDrive, rate: false,
     up: topline.value.outbound, down: topline.value.inbound,
+    upLabel: props.labels.outbound, downLabel: props.labels.inbound,
   },
 ].map(metric => ({
   ...metric,
@@ -45,130 +61,135 @@ const metrics = computed(() => [
 })))
 
 const assets = computed(() => {
-  const byCurrency = new Map()
-  let visible = false
-  let free = false
-  for (const server of props.servers) {
-    if (!isEnabledFlag(props.serverConfig(server)?.show_price)) continue
-    visible = true
+  const { labels, ready, servers } = props
+  if (!ready || !servers.length) return { amount: null, caption: labels.assetCalculation }
+
+  const visiblePrices = servers.filter(server => isEnabledFlag(props.serverConfig(server)?.show_price))
+  if (!visiblePrices.length) return { amount: null, caption: labels.hiddenPrices }
+
+  let monthlyCost = 0
+  let hasPrice = false
+  let converted = false
+  for (const server of visiblePrices) {
     const rawPrice = normalizePrice(server.price)
     if (!rawPrice) continue
+    hasPrice = true
     const price = Number(rawPrice)
-    if (price <= 0) {
-      free = true
-      continue
-    }
+    if (price <= 0) continue
+
     const currency = normalizeFinanceCurrency(server.currency || detectCurrencySymbol(server.price))
-    const months = getBillingCycleOption(detectBillingCycle(server.price) || server.billing_cycle).months
-    byCurrency.set(currency, (byCurrency.get(currency) ?? 0) + price / months)
+    const cycle = getBillingCycleOption(detectBillingCycle(server.price) || server.billing_cycle)
+    monthlyCost += price / cycle.months / exchangeRates[currency]
+    converted ||= currency !== 'CNY'
   }
 
-  const amounts = [...byCurrency].map(([currency, value]) => new Intl.NumberFormat(props.locale, {
-    style: 'currency',
-    currency,
-    currencyDisplay: byCurrency.size > 1 ? 'code' : 'symbol',
-  }).format(value))
-
-  if (!props.ready || !props.servers.length) return { amounts, caption: props.labels.monthlyCost }
-  if (!visible) return { amounts, caption: props.labels.hiddenPrices }
-  if (!amounts.length && !free) return { amounts, caption: props.labels.missingPrices }
-  return { amounts: amounts.length ? amounts : [props.labels.free], caption: props.labels.monthlyCost }
+  if (!hasPrice) return { amount: null, caption: labels.missingPrices }
+  const amount = new Intl.NumberFormat(props.locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(monthlyCost)
+  const hint = converted ? labels.monthlyCost + ' · ' + labels.referenceRate : labels.monthlyCost
+  return { amount: '￥' + amount, caption: labels.assetCalculation, hint }
 })
-
-const statuses = computed(() => [
-  { key: 'total', label: props.labels.total, number: props.servers.length },
-  { key: 'online', label: props.labels.online, number: topline.value.online },
-  { key: 'offline', label: props.labels.offline, number: props.servers.length - topline.value.online },
-])
 </script>
 
 <template>
   <div class="dashboard-summary">
-    <dl v-for="metric in metrics" :key="metric.key" class="summary-panel" :class="metric.key">
-      <dt class="summary-label"><component :is="metric.icon" :size="17" aria-hidden="true" />{{ metric.label }}</dt>
+    <dl class="summary-panel nodes">
+      <dt class="summary-label">
+        <span>{{ labels.onlineNodes }}</span><Server :size="18" aria-hidden="true" />
+      </dt>
       <dd class="summary-value">
-        <strong>{{ metric.amount?.value ?? '—' }}</strong><small v-if="metric.amount?.unit">{{ metric.amount.unit }}</small>
+        <strong>{{ ready ? formatNumber(nodeStatus.online, locale, 0) : '—' }}</strong>
+        <small v-if="ready">/ {{ formatNumber(nodeStatus.total, locale, 0) }}</small>
+      </dd>
+      <dd class="node-track" aria-hidden="true">
+        <template v-if="ready && nodeStatus.segments.length">
+          <span v-for="(segment, index) in nodeStatus.segments" :key="index" :style="{ '--online-fill': segment + '%' }"></span>
+        </template>
+        <span v-else class="empty-track"></span>
+      </dd>
+    </dl>
+
+    <dl v-for="metric in metrics" :key="metric.key" class="summary-panel" :class="metric.key">
+      <dt class="summary-label">
+        <span>{{ metric.label }}</span><component :is="metric.icon" :size="18" aria-hidden="true" />
+      </dt>
+      <dd class="summary-value">
+        <strong>{{ metric.amount?.value ?? '—' }}</strong>
+        <small v-if="metric.amount?.unit">{{ metric.amount.unit }}</small>
       </dd>
       <dd v-if="ready" class="summary-directions">
-        <span :title="metric.rate ? labels.send : labels.outbound">
-          <ArrowUp :size="14" aria-hidden="true" />
-          <span class="sr-only">{{ metric.rate ? labels.send : labels.outbound }} </span>
+        <span>
+          <ArrowUp v-if="metric.rate" :size="14" aria-hidden="true" />
+          <TrafficDirectionIcon v-else outbound :size="14" />
+          <span class="sr-only">{{ metric.upLabel }}</span>
           {{ formatBytes(metric.up, locale, metric.rate) }}
         </span>
-        <span :title="metric.rate ? labels.receive : labels.inbound">
-          <ArrowDown :size="14" aria-hidden="true" />
-          <span class="sr-only">{{ metric.rate ? labels.receive : labels.inbound }} </span>
+        <span>
+          <ArrowDown v-if="metric.rate" :size="14" aria-hidden="true" />
+          <TrafficDirectionIcon v-else :size="14" />
+          <span class="sr-only">{{ metric.downLabel }}</span>
           {{ formatBytes(metric.down, locale, metric.rate) }}
         </span>
       </dd>
     </dl>
 
     <dl class="summary-panel assets">
-      <dt class="summary-label"><Banknote :size="17" aria-hidden="true" />{{ labels.assets }}</dt>
-      <dd class="summary-value" :class="{ 'multi-currency': assets.amounts.length > 1 }">
-        <strong v-for="value in assets.amounts.length ? assets.amounts : ['—']" :key="value">{{ value }}</strong>
-      </dd>
-      <dd class="summary-caption">{{ assets.caption }}</dd>
-    </dl>
-
-    <dl class="node-counts" :aria-label="labels.current">
-      <div v-for="status in statuses" :key="status.key" :class="status.key">
-        <dt><span v-if="status.key !== 'total'" class="status-dot" aria-hidden="true"></span>{{ status.label }}</dt>
-        <dd>{{ ready ? formatNumber(status.number, locale, 0) : '—' }}</dd>
-      </div>
+      <dt class="summary-label">
+        <span>{{ labels.assets }}</span><Banknote :size="18" aria-hidden="true" />
+      </dt>
+      <dd class="summary-value"><strong>{{ assets.amount ?? '—' }}</strong></dd>
+      <dd class="summary-caption" :title="assets.hint">{{ assets.caption }}</dd>
     </dl>
   </div>
 </template>
 
 <style scoped>
-.dashboard-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(13.15rem, .83fr);
-  gap: .9rem;
-  align-items: stretch;
-}
-
 .summary-panel {
   --panel-accent: var(--accent);
-  min-width: 0;
+  --detail-line-height: .9rem;
   display: grid;
-  grid-template-rows: auto 1fr auto;
-  align-items: center;
-  gap: .37rem;
-  min-height: 8.55rem;
+  grid-template-rows: auto minmax(2.6rem, 1fr) auto;
+  gap: .32rem;
+  min-width: 0;
+  min-height: 7.15rem;
   margin: 0;
-  padding: .8rem clamp(.85rem, 1.42vw, 1.25rem) .86rem;
+  padding: .75rem clamp(.78rem, 1.32vw, 1.2rem);
   border: 1px solid var(--border);
   border-radius: 1rem;
   background:
     radial-gradient(ellipse at 0% 0%, color-mix(in oklab, var(--panel-accent) 7%, transparent), transparent 75%),
     var(--card);
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
+.nodes { --panel-accent: var(--online); }
 .traffic { --panel-accent: var(--series-secondary); }
-.assets { --panel-accent: var(--online); }
+.assets { --panel-accent: var(--capacity-color); }
 
 .summary-label {
   display: flex;
-  gap: .44rem;
+  justify-content: space-between;
   align-items: center;
+  gap: .4rem;
   color: var(--muted);
-  font-size: .875rem;
+  font-size: var(--overview-label-size);
   font-weight: 700;
   line-height: 1.3;
 }
 
 .summary-label svg { flex-shrink: 0; color: var(--panel-accent); }
 
-.summary-value, .summary-directions, .summary-caption, .node-counts dd { margin: 0; }
-
 .summary-value {
   display: flex;
+  align-self: center;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 0 .4rem;
-  font-variant-numeric: lining-nums tabular-nums;
-  line-height: 1.14;
+  gap: 0 .28rem;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.1;
 }
 
 .summary-value strong {
@@ -177,76 +198,63 @@ const statuses = computed(() => [
   letter-spacing: -.045em;
 }
 
-.bandwidth .summary-value { color: var(--accent); }
-.summary-value.multi-currency { gap: .15rem .83rem; }
-.summary-value.multi-currency strong { font-size: clamp(1.15rem, 2.1vw, 1.45rem); }
+:is(.bandwidth, .traffic) .summary-value strong { color: var(--panel-accent); }
 
-.summary-value small, .summary-caption, .summary-directions {
+.summary-value small {
   color: var(--muted);
-  font-size: .76rem;
+  font-size: .75rem;
   font-weight: 540;
+}
+
+.summary-caption, .summary-directions {
+  align-self: center;
+  margin: 0;
+  color: var(--text);
+  font-size: .82rem;
+  font-weight: 700;
+  line-height: var(--detail-line-height);
 }
 
 .summary-directions {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: .14rem .72rem;
-  font-variant-numeric: lining-nums tabular-nums;
-}
-
-.summary-directions > span { display: inline-flex; align-items: center; gap: .17rem; }
-.summary-directions svg { color: var(--panel-accent); flex-shrink: 0; }
-
-.node-counts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: stretch;
-  align-self: end;
-  margin: 0;
-  padding-block: .65rem .35rem;
-  font-variant-numeric: lining-nums tabular-nums;
-}
-
-.node-counts > div {
-  padding-inline: .56rem;
-  border-left: 1px solid var(--border);
-}
-
-.node-counts > div:first-child { border-left: 0; }
-.node-counts dt {
-  display: flex;
   align-items: center;
-  gap: .29rem;
-  color: var(--muted);
-  font-size: .74rem;
-  font-weight: 650;
-  line-height: 1.3;
-}
-.node-counts dd { font-size: 1.78rem; font-weight: 750; line-height: 1.22; }
-.node-counts .online dd { color: var(--online); }
-.status-dot {
-  width: .42rem;
-  height: .42rem;
-  flex: 0 0 .42rem;
-  border-radius: 50%;
-  background: var(--online);
-}
-.offline .status-dot { background: var(--offline); }
-
-@media (max-width: 65rem) {
-  .dashboard-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .node-counts { grid-column: 1 / -1; width: min(100%, 22rem); }
-  .node-counts > div:first-child { padding-left: 0; }
+  gap: .2rem .85rem;
 }
 
-@media (max-width: 37rem) {
-  .dashboard-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
-  .summary-panel { min-height: 7.35rem; padding: .66rem .73rem; }
-  .summary-directions { column-gap: .48rem; }
-  .node-counts { grid-column: auto; align-self: center; }
-  .node-counts > div { padding-inline: .33rem; }
-  .node-counts dt { font-size: .68rem; }
-  .node-counts dd { font-size: 1.45rem; }
+.summary-directions > span {
+  display: inline-flex;
+  align-items: center;
+  gap: .2rem;
+  white-space: nowrap;
+}
+
+.summary-directions svg { flex: none; }
+.bandwidth .summary-directions svg { color: var(--panel-accent); }
+
+.node-track {
+  --node-bar-height: 6px;
+  --online-segment: light-dark(#3a8f67, #54c486);
+  --offline-segment: light-dark(#c8433c, #f16f68);
+  display: flex;
+  align-self: center;
+  align-items: center;
+  gap: .18rem;
+  height: var(--detail-line-height);
+  margin: 0;
+}
+
+.node-track > span {
+  flex: 1 1 0;
+  height: var(--node-bar-height);
+  border-radius: .17rem;
+  background: linear-gradient(90deg,
+    var(--online-segment) var(--online-fill), var(--offline-segment) var(--online-fill));
+}
+
+.node-track .empty-track { background: var(--track); }
+
+@media (max-width: 35rem) {
+  .summary-panel { min-height: 0; padding-block: .6rem; }
 }
 </style>

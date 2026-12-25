@@ -188,6 +188,10 @@ export function setStoredFinanceCurrency(currency) {
   setLocalStorageItem(FINANCE_CURRENCY_KEY, normalizeFinanceCurrency(currency))
 }
 
+export function getReferenceExchangeRates() {
+  return readCachedExchangeRates()?.rates ?? DEFAULT_EXCHANGE_RATES
+}
+
 export async function getDailyExchangeRates() {
   const today = getTodayDateKey()
   const cached = readCachedExchangeRates()

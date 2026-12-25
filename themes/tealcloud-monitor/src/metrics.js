@@ -101,6 +101,23 @@ export function isOnline(server, now = Date.now()) {
   return updated != null && now - updated < onlineWindow
 }
 
+export function loadAverages(value) {
+  return String(value ?? '').trim().split(/[\s,]+/).slice(0, 3).map(numeric)
+}
+
+export function formatUptime(server, now, locale) {
+  const boot = timestamp(server?.boot_time)
+  const measuredAt = isOnline(server, now) ? now : serverTimestamp(server)
+  if (boot == null || measuredAt == null || measuredAt < boot) return ''
+  const minutes = Math.floor((measuredAt - boot) / 60_000)
+  const { value, unit } = minutes >= 1440
+    ? { value: Math.floor(minutes / 1440), unit: 'day' }
+    : minutes >= 60
+      ? { value: Math.floor(minutes / 60), unit: 'hour' }
+      : { value: minutes, unit: 'minute' }
+  return new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'short' }).format(value)
+}
+
 export function useStatusClock(getServers) {
   const now = ref(Date.now())
   let expiryTimer

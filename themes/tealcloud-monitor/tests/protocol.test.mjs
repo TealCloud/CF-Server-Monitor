@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -194,47 +194,464 @@ async function capturePreview(page, mode, options = {}) {
 
 test('Chinese appearance and responsive history view', { timeout: 30_000 }, async () => {
   await runScenario({ language: 'zh' }, async ({ page, fixture }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('cfsm_finance_exchange_rates_cny_v1', JSON.stringify({
+        base: 'CNY', date: '2026-01-01', rates: { EUR: 0.125 },
+      }));
+    });
     await page.goto(fixture.themeURL);
     await dashboardReady(page, fixture);
     await page.getByRole('heading', { name: '服务器概览' }).waitFor();
     assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
     const overview = page.locator('.dashboard-summary');
-    assert.deepEqual(await overview.locator('.summary-label').allTextContents(), ['实时带宽', '累计流量', '资产概览']);
-    assert.deepEqual(await overview.locator('.node-counts dd').allTextContents(), ['2', '1', '1']);
-    assert.match(await overview.locator('.traffic .summary-value').innerText(), /27\.8\s+GiB/);
-    assert.match(await overview.locator('.assets .summary-value').innerText(), /CNY\s*39\.00\s*EUR\s*1\.00/);
+    assert.deepEqual((await overview.locator('.summary-label').allTextContents()).map(text => text.trim()),
+      ['在线节点', '实时带宽', '累计流量', '资产概览']);
+    const status = overview.locator('.nodes');
+    assert.match(await status.locator('.summary-value').innerText(), /1\s*\/\s*2/);
+    assert.equal(await status.getByText('离线 1', { exact: true }).count(), 0);
+    const bars = await status.locator('.node-track > span').evaluateAll(segments =>
+      segments.map(segment => segment.style.getPropertyValue('--online-fill')));
+    assert.deepEqual(bars, ['100%', '0%']);
+    const barHeights = await status.locator('.node-track > span').evaluateAll(segments =>
+      segments.map(segment => segment.getBoundingClientRect().height));
+    assert.deepEqual(barHeights, [6, 6]);
+    const barColors = await status.locator('.node-track > span').evaluateAll(segments =>
+      segments.map(segment => getComputedStyle(segment).backgroundImage));
+    assert.match(barColors[0], /rgb\(58, 143, 103\) 100%/);
+    assert.match(barColors[1], /rgb\(200, 67, 60\) 0%/);
+    const traffic = overview.locator('.traffic');
+    assert.match(await traffic.locator('.summary-value').innerText(), /27\.8\s+GiB/);
+    const colorOf = element => getComputedStyle(element).color;
+    assert.equal(await traffic.locator('.summary-value strong').evaluate(colorOf),
+      await traffic.locator('.summary-label svg').evaluate(colorOf));
+    const assets = overview.locator('.assets');
+    assert.equal(await assets.locator('.summary-value strong').innerText(), '￥47.00');
+    const assetCaption = assets.getByText('实时汇率计算', { exact: true });
+    assert.equal(await assetCaption.count(), 1);
+    assert.equal(await assetCaption.getAttribute('title'), '月均费用 · 参考汇率');
+    assert.ok((await assetCaption.boundingBox()).y >= (await assets.locator('.summary-value').boundingBox()).y);
+    const mainSizes = await overview.locator('.summary-value strong').evaluateAll(values =>
+      values.map(value => getComputedStyle(value).fontSize));
+    assert.equal(new Set(mainSizes).size, 1);
+    const accents = await overview.locator('.summary-label svg').evaluateAll(icons =>
+      icons.map(icon => getComputedStyle(icon).color));
+    assert.equal(new Set(accents).size, 4);
+    const spacing = await overview.locator('.summary-panel').evaluateAll(panels => panels.map(panel => {
+      const card = panel.getBoundingClientRect();
+      const [heading, value, detail] = [...panel.children].map(row => row.getBoundingClientRect());
+      return {
+        top: heading.top - card.top, bottom: card.bottom - detail.bottom,
+        before: value.top - heading.bottom, after: detail.top - value.bottom, valueTop: value.top,
+      };
+    }));
+    for (const { top, bottom, before, after, valueTop } of spacing) {
+      assert.ok(Math.abs(top - bottom) < 0.25, 'Card padding is asymmetric');
+      assert.ok(Math.abs(before - after) < 0.25, 'Main value is not centered between rows');
+      assert.ok(Math.abs(valueTop - spacing[0].valueTop) < 0.25, 'Main values are misaligned across cards');
+    }
+    const bandwidth = overview.locator('.bandwidth');
+    const textStyle = element => {
+      const { color, fontSize, fontWeight } = getComputedStyle(element);
+      return { color, fontSize, fontWeight };
+    };
+    const captionTextStyle = await assetCaption.evaluate(textStyle);
+    assert.equal(captionTextStyle.fontWeight, '700');
+    assert.deepEqual(captionTextStyle, await bandwidth.locator('.summary-directions').evaluate(textStyle));
+    for (const [metric, outIcon, inIcon] of [
+      [bandwidth, '.lucide-arrow-up', '.lucide-arrow-down'],
+      [traffic, '.traffic-direction-icon.outbound', '.traffic-direction-icon:not(.outbound)'],
+    ]) {
+      const valueBox = await metric.locator('.summary-value').boundingBox();
+      const directions = metric.locator('.summary-directions');
+      const directionsBox = await directions.boundingBox();
+      assert.equal(directionsBox.x, valueBox.x);
+      assert.ok(directionsBox.y >= valueBox.y + valueBox.height);
+      assert.equal(await directions.locator(outIcon).count(), 1);
+      assert.equal(await directions.locator(inIcon).count(), 1);
+    }
+    const labelBox = await bandwidth.locator('.summary-label span').boundingBox();
+    const iconBox = await bandwidth.locator('.summary-label svg').boundingBox();
+    assert.ok(iconBox.x > labelBox.x + labelBox.width);
     const card = page.getByRole('article', { name: primaryServerName });
     assert.match(await card.locator('.quota').innerText(), /997\.5 GiB[\s\S]*2\.5 GiB \/ 1,000 GiB/);
     assert.equal(await card.getByText('IPv6', { exact: true }).count(), 1);
     assert.equal(await card.getByText('到期', { exact: true }).count(), 1);
-    await page.getByRole('button', { name: '亚太' }).click();
+    const cards = page.locator('.server-card');
+    assert.equal(await cards.getByText(/^(亚太|欧洲)$/).count(), 0);
+    const trackPositions = elements => elements.map(element => {
+      const { x, width } = element.getBoundingClientRect();
+      return { x, width };
+    });
+    const overviewTracks = await overview.locator('.summary-panel').evaluateAll(trackPositions);
+    assert.deepEqual(await cards.evaluateAll(trackPositions), overviewTracks.slice(0, 2));
+    const columnWidths = element => getComputedStyle(element).gridTemplateColumns.split(' ').map(parseFloat);
+    const gridWidths = await page.locator('.server-grid').evaluate(columnWidths);
+    const summaryWidths = await overview.evaluate(columnWidths);
+    assert.equal(gridWidths.length, 4);
+    assert.ok(gridWidths.every((width, index) => Math.abs(width - summaryWidths[index]) < 0.25));
+    const bandwidthColor = await bandwidth.locator('.summary-directions svg').first().evaluate(colorOf);
+    assert.deepEqual(await card.locator('.transfer-rate svg').evaluateAll(icons =>
+      icons.map(icon => getComputedStyle(icon).color)), [bandwidthColor, bandwidthColor]);
+    const transferColors = icons => icons.map(icon => getComputedStyle(icon).color);
+    const trafficColors = await traffic.locator('.traffic-direction-icon').evaluateAll(transferColors);
+    assert.deepEqual(await card.locator('.transfer-total .traffic-direction-icon').evaluateAll(transferColors), trafficColors);
+    const trafficColor = await traffic.locator('.summary-label svg').evaluate(colorOf);
+    assert.deepEqual(trafficColors, [trafficColor, trafficColor]);
+    const footerColor = await card.locator('.uptime svg').evaluate(colorOf);
+    assert.equal(await card.locator('.price svg.lucide-circle-dollar-sign').evaluate(colorOf), footerColor);
+    const alignment = await cards.evaluateAll(cards => {
+      const marker = document.createElement('span');
+      marker.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+      const baseline = element => {
+        element.prepend(marker);
+        const y = marker.getBoundingClientRect().y;
+        marker.remove();
+        return y;
+      };
+      return cards.map(card => {
+        const metrics = [...card.querySelectorAll('.resource dt, .quota dt, .transfer dt')].map(label => ({
+          label: label.textContent.trim(), offset: baseline(label) - baseline(label.nextElementSibling),
+        }));
+        const footer = card.querySelector('.card-footer');
+        return {
+          metrics,
+          labels: [...footer.querySelectorAll('dt')].map(baseline),
+          values: [...footer.querySelectorAll('dd')].map(baseline),
+          bottom: footer.getBoundingClientRect().bottom,
+        };
+      });
+    });
+    for (const { metrics, labels, values, bottom } of alignment) {
+      for (const { label, offset } of metrics) {
+        assert.ok(Math.abs(offset) < 1, label + ' baseline offset ' + offset);
+      }
+      assert.equal(bottom, alignment[0].bottom);
+      assert.ok(labels.every(y => Math.abs(y - alignment[0].labels[0]) < 1), 'Footer labels do not align');
+      assert.ok(values.every(y => Math.abs(y - alignment[0].values[0]) < 1), 'Footer values do not align');
+    }
+    const filters = page.getByRole('group', { name: '按地区筛选' });
+    const highlight = filters.locator('.region-filter-highlight');
+    const filterBox = await filters.boundingBox();
+    const summaryBox = await overview.boundingBox();
+    assert.equal(filterBox.x, summaryBox.x);
+    assert.equal(filterBox.width, summaryBox.width);
+    const gridBox = await page.locator('.server-grid').boundingBox();
+    assert.equal(filterBox.y - (summaryBox.y + summaryBox.height), 16);
+    assert.equal(gridBox.y - (filterBox.y + filterBox.height), 16);
+    assert.equal(await filters.getByRole('button').count(), 3);
+    const japan = filters.getByRole('button', { name: '日本 (JP)', exact: true });
+    const germany = filters.getByRole('button', { name: '德国 (DE)', exact: true });
+    const fontSize = element => getComputedStyle(element).fontSize;
+    assert.equal(await japan.evaluate(fontSize), await status.locator('.summary-label').evaluate(fontSize));
+    assert.equal(await japan.innerText(), 'JP');
+    assert.equal(await germany.innerText(), 'DE');
+    assert.match(await japan.locator('img').getAttribute('src'), /\/flags\/jp\.svg$/);
+    assert.match(await germany.locator('img').getAttribute('src'), /\/flags\/de\.svg$/);
+    await page.waitForFunction(() => [...document.querySelectorAll('.region-filter img')]
+      .every(flag => flag.complete && flag.naturalWidth > 0));
+    const highlightIsAligned = () => {
+      const pill = document.querySelector('.region-filter-highlight');
+      const selected = pill?.parentElement.querySelector('button[aria-pressed="true"]');
+      if (!selected) return false;
+      const current = pill.getBoundingClientRect();
+      const expected = selected.getBoundingClientRect();
+      return ['x', 'y', 'width', 'height'].every(key => Math.abs(current[key] - expected[key]) < 0.5);
+    };
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.waitForFunction(highlightIsAligned);
+    const startingPill = await highlight.boundingBox();
+    const corners = await highlight.evaluate(inner => {
+      const outer = inner.parentElement;
+      const bounds = outer.getBoundingClientRect();
+      const pill = inner.getBoundingClientRect();
+      const innerRadius = parseFloat(getComputedStyle(inner).borderTopLeftRadius);
+      const outerRadius = parseFloat(getComputedStyle(outer).borderTopLeftRadius);
+      return { innerRadius, inset: outerRadius - innerRadius, x: pill.left - bounds.left, y: pill.top - bounds.top };
+    });
+    assert.ok(corners.innerRadius > 0 && corners.innerRadius < startingPill.height / 2);
+    assert.ok(Math.abs(corners.x - corners.y - 1.6) < 0.25 && Math.abs(corners.y - corners.inset) < 0.25);
+    assert.ok(await highlight.evaluate(el => parseFloat(getComputedStyle(el).transitionDuration) > 0));
+    await japan.click();
     assert.equal(await page.locator('.server-card').count(), 1);
-    await page.getByRole('button', { name: '全部节点' }).click();
+    assert.equal(await page.getByRole('article', { name: primaryServerName }).count(), 1);
+    await page.waitForFunction(highlightIsAligned);
+    const selectedPill = await highlight.boundingBox();
+    assert.ok(selectedPill.x > startingPill.x);
+    await germany.click();
+    assert.equal(await page.locator('.server-card').count(), 1);
+    assert.equal(await page.getByRole('article', { name: 'Frankfurt Archive' }).count(), 1);
+    await page.waitForFunction(highlightIsAligned);
+    await filters.getByRole('button', { name: '全部节点' }).click();
     assert.equal(await page.locator('.server-card').count(), 2);
+    await page.waitForFunction(highlightIsAligned);
     const nav = page.getByRole('navigation');
-    assert.equal(Math.round((await nav.boundingBox()).height), 64);
-    const toggle = page.getByRole('button', { name: '切换到夜间主题' });
-    const baseline = await toggle.evaluate(button => getComputedStyle(button).backgroundColor);
-    await toggle.hover();
-    await page.waitForFunction(background => getComputedStyle(document.querySelector('.theme-toggle')).backgroundColor !== background, baseline);
+    const overviewLink = nav.getByRole('link', { name: '概览' });
+    const brandLink = nav.getByRole('link', { name: 'Server Monitor', exact: true });
+    async function checkCapsuleSize() {
+      const { y, height } = await nav.boundingBox();
+      assert.equal(Math.round(y), 24);
+      assert.equal(Math.round(height), 64);
+      assert.equal(await brandLink.evaluate(el => getComputedStyle(el).fontSize), '20px');
+      assert.equal(await overviewLink.evaluate(el => getComputedStyle(el).fontSize), '18px');
+    }
+    await checkCapsuleSize();
+    const toggle = nav.getByRole('button', { name: '切换到夜间主题' });
+    const exit = nav.getByRole('link', { name: '返回主站' });
+    assert.equal(await page.title(), 'TealCloud | 探针');
+    const faviconUrl = await page.locator('link[rel="icon"]').evaluate(link => link.href);
+    const favicon = await page.request.get(faviconUrl);
+    assert.equal(favicon.status(), 200);
+    assert.deepEqual(await favicon.body(), await readFile(new URL('../src/favicon.ico', import.meta.url)));
+    const overviewBox = await overviewLink.boundingBox();
+    assert.equal(Math.round(overviewBox.width), 70);
+    assert.equal(Math.round(overviewBox.height), 40);
+    assert.equal(await overviewLink.locator('svg').count(), 0);
+    assert.equal(await overviewLink.getAttribute('title'), null);
+    assert.equal(await brandLink.getAttribute('title'), null);
+    assert.equal(await toggle.getAttribute('title'), '切换主题');
+    assert.equal(await exit.getAttribute('href'), 'https://tealcloud.cc/');
+    assert.ok((await exit.boundingBox()).x > (await toggle.boundingBox()).x);
+    for (const link of [overviewLink, brandLink]) {
+      assert.equal(await link.evaluate(el => getComputedStyle(el).color), 'rgb(137, 65, 41)');
+    }
+    for (const control of [overviewLink, brandLink, nav.getByRole('link', { name: '管理后台' }), toggle, exit]) {
+      await control.hover();
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.site-nav :is(.wordmark, .overview-link, .icon-button):hover')).boxShadow !== 'none');
+    }
     await page.mouse.move(1, 1);
+    await page.setViewportSize({ width: 1440, height: 680 });
+    await page.evaluate(() => window.scrollTo(0, 320));
+    await page.waitForFunction(() => document.querySelector('.site-nav').getBoundingClientRect().bottom < 0);
+    await page.evaluate(() => window.scrollBy(0, -80));
+    await page.waitForFunction(() => window.scrollY > 20 && document.querySelector('.site-nav').getBoundingClientRect().top >= 23);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.setViewportSize({ width: 1440, height: 900 });
     await capturePreview(page, 'cards-light', { fullPage: true });
     await page.getByRole('button', { name: '切换到夜间主题' }).click();
     await page.locator('html[data-theme="dark"]').waitFor();
     await page.mouse.move(1, 1);
     await capturePreview(page, 'cards-dark', { fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
+    await checkCapsuleSize();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Cards overflow the mobile viewport');
     assert.ok(await page.locator('.wordmark').evaluate(title => title.scrollWidth <= title.clientWidth), 'Mobile title is clipped');
+    assert.ok(await overviewLink.isVisible());
+    assert.ok(await exit.isVisible());
     await capturePreview(page, 'cards-mobile', { fullPage: true });
+    await page.setViewportSize({ width: 320, height: 760 });
+    await checkCapsuleSize();
+    assert.ok(await brandLink.evaluate(title => {
+      const capsule = title.closest('.site-nav').getBoundingClientRect();
+      const link = title.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(title);
+      return [...text.getClientRects()].every(rect => rect.top >= capsule.top && rect.bottom <= capsule.bottom &&
+        rect.left >= link.left && rect.right <= link.right);
+    }), 'Title is outside the capsule at 320px');
     await page.setViewportSize({ width: 1440, height: 900 });
 
+    const summaryLabelSize = await page.locator('.nodes .summary-label').evaluate(element => getComputedStyle(element).fontSize);
+    const headingAlignment = (heading, selectors) => {
+      const atCenter = element => {
+        const rect = element.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      const [name, status] = selectors.map(selector => heading.querySelector(selector));
+      return Math.max(Math.abs(atCenter(name) - atCenter(status)),
+        Math.abs(atCenter(status.firstElementChild) - atCenter(status)));
+    };
+    for (const heading of await page.locator('.card-heading').all()) {
+      assert.ok(Math.abs(await heading.evaluate(headingAlignment, ['h2', '.card-status'])) < 1);
+    }
+
+    const bandwidthArrows = arrows => arrows.map(arrow => ({
+      direction: arrow.classList.contains('lucide-arrow-up') ? 'up' : 'down',
+      width: arrow.getBoundingClientRect().width,
+      color: getComputedStyle(arrow).color,
+    }));
+    const homeArrows = await bandwidth.locator('.summary-directions svg').evaluateAll(bandwidthArrows);
     await detailReady(page, fixture);
-    await page.locator('.metric-chart svg').first().waitFor();
+    const detailOverview = page.locator('.detail-overview');
+    assert.equal(await page.locator('.return-link').evaluate(element => getComputedStyle(element).fontSize), summaryLabelSize);
+    assert.equal(await detailOverview.getByText('内核版本', { exact: true }).count(), 1);
+    assert.equal(await detailOverview.getByText('6.8.0-60-generic', { exact: true }).count(), 1);
+    assert.ok(Math.abs(await detailOverview.locator('.node-heading').evaluate(headingAlignment, ['h1', '.status'])) < 1);
+    assert.equal(await detailOverview.locator('.detail-summary').count(), 3);
+    assert.deepEqual(await detailOverview.getByRole('heading', { level: 2 }).allTextContents(), ['系统', '资源', '网络']);
+    const networkSpeed = detailOverview.locator('.detail-row').filter({ hasText: '实时带宽' }).locator('dd');
+    assert.deepEqual(await networkSpeed.locator('svg').evaluateAll(bandwidthArrows), homeArrows);
+    assert.match(await networkSpeed.innerText(), /KiB\/s[\s\S]*KiB\/s/);
+
+    const chartGroup = page.locator('.chart-grid:not([inert]) .metric-chart');
+    const rateChart = chartGroup.filter({ has: page.getByRole('heading', { name: '实时网速', exact: true }) });
+    assert.equal(await rateChart.locator('.chart-reading strong').innerText(), '225.8 KiB/s');
+    assert.equal(await rateChart.locator('.legend-item').count(), 2);
+    const loadMode = page.getByRole('button', { name: '负载', exact: true });
+    const pingMode = page.getByRole('button', { name: 'Ping', exact: true });
+    async function checkSelection(button) {
+      const group = button.locator('..');
+      await page.waitForFunction(root => {
+        const marker = root.querySelector('.segmented-highlight');
+        const selected = root.querySelector('button[aria-pressed="true"]');
+        if (!marker || !selected) return false;
+        const from = marker.getBoundingClientRect();
+        const to = selected.getBoundingClientRect();
+        return ['x', 'y', 'width', 'height'].every(key => Math.abs(from[key] - to[key]) < .5);
+      }, await group.elementHandle());
+      const marker = group.locator('.segmented-highlight');
+      assert.match(await marker.evaluate(element => getComputedStyle(element).transitionProperty), /transform/);
+      return marker;
+    }
+    await chartGroup.locator('svg').first().waitFor();
+    assert.equal(await loadMode.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.history-period, .history-coverage').count(), 0);
+    for (const name of [/CPU/, /内存/, /磁盘/, /实时网速/, /连接数/, /进程数/]) {
+      assert.equal(await chartGroup.getByRole('heading', { name }).count(), 1);
+    }
+
+    await page.setViewportSize({ width: 1440, height: 620 });
+    await page.evaluate(() => {
+      const controls = document.querySelector('.history-controls').getBoundingClientRect();
+      window.scrollTo(0, controls.top + scrollY - 115);
+    });
+    const pingScroll = await page.evaluate(() => scrollY);
+    assert.ok(pingScroll > 100);
+    const loadGridHeight = (await page.locator('.chart-grid').boundingBox()).height;
+    await pingMode.click();
+    const pingBox = await page.locator('.ping-grid .metric-chart').boundingBox();
+    assert.ok(Math.abs(pingBox.height - loadGridHeight) < 1, "Ping height differs from the load grid");
+    const pingPlot = await page.locator('.ping-grid .chart-plot').boundingBox();
+    assert.ok(pingPlot.y + pingPlot.height <= pingBox.y + pingBox.height, "Ping plot extends beyond its card");
+    assert.ok(Math.abs(await page.evaluate(() => scrollY) - pingScroll) <= 1, "Switching to Ping moved the viewport");
+    const latency = page.getByRole('button', { name: '网络延迟', exact: true });
+    const loss = page.getByRole('button', { name: '丢包率', exact: true });
+    assert.equal(await pingMode.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.history-period, .history-coverage').count(), 0);
+    await checkSelection(pingMode);
+    assert.equal(await latency.getAttribute('aria-pressed'), 'true');
+    await chartGroup.locator('.legend strong').filter({ hasText: /ms$/ }).first().waitFor();
+    const initialProbeMarker = await (await checkSelection(latency)).elementHandle();
+    await loss.click();
+    assert.equal(await loss.getAttribute('aria-pressed'), 'true');
+    const lossMarker = await checkSelection(loss);
+    assert.ok(await lossMarker.evaluate((current, previous) => current === previous, initialProbeMarker));
+    assert.equal(await loss.evaluate(colorOf), await chartGroup.locator('.chart-heading h3 svg').evaluate(colorOf));
+    await chartGroup.locator('.legend strong').filter({ hasText: /%$/ }).first().waitFor();
+    await latency.click();
+    await chartGroup.locator('.legend strong').filter({ hasText: /ms$/ }).first().waitFor();
+    await loadMode.click();
+    await chartGroup.getByRole('heading', { name: /CPU/ }).waitFor();
+    assert.ok(Math.abs(await page.evaluate(() => scrollY) - pingScroll) <= 1, "Returning to load moved the viewport");
+    assert.equal(calls(fixture, '/api/history/all').length, 1);
+    assert.equal(await page.locator('.metric-chart[data-chart="connections"] .trace').count(), 2);
+    assert.equal(await page.locator('.metric-chart[data-chart="processes"] .trace').count(), 1);
+
+    await page.setViewportSize({ width: 1440, height: 620 });
+    await page.evaluate(() => {
+      const controls = document.querySelector('.history-controls').getBoundingClientRect();
+      window.scrollTo(0, controls.top + scrollY - 115);
+    });
+    assert.ok(await page.evaluate(() => scrollY > 100));
+    for (const control of [page.locator('button[data-hours="0.5"]'), page.getByRole('button', { name: '刷新', exact: true })]) {
+      let respond;
+      const hold = new Promise(resolve => { respond = resolve; });
+      await page.route(url => url.pathname === '/api/history/all', async route => {
+        await hold;
+        await route.continue();
+      }, { times: 1 });
+      const y = await page.evaluate(() => scrollY);
+      try {
+        await control.click();
+        await page.locator('.chart-grid[aria-busy="true"]').waitFor();
+        assert.equal(await chartGroup.locator('.chart-plot').count(), 6);
+        assert.ok(Math.abs(await page.evaluate(() => scrollY) - y) <= 1, 'History loading moved the viewport');
+      } finally {
+        respond();
+      }
+      await page.locator('.chart-grid[aria-busy="false"]').waitFor();
+      assert.ok(Math.abs(await page.evaluate(() => scrollY) - y) <= 1, 'History response moved the viewport');
+    }
+    assert.deepEqual(calls(fixture, '/api/history/all').map(({ hours }) => hours), ['0.167', '0.5', '0.5']);
+    await checkSelection(page.locator('button[data-hours="0.5"]'));
+    const dots = await chartGroup.locator('.chart-point').evaluateAll(points => points.map(point => ({
+      stroke: point.getAttribute('vector-effect'), cap: getComputedStyle(point).strokeLinecap,
+    })));
+    assert.ok(dots.length > 0);
+    assert.ok(dots.every(dot => dot.stroke === 'non-scaling-stroke' && dot.cap === 'round'));
+
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const gapSwitch = page.getByRole('switch', { name: '断点连线' });
+    let priorClip;
+    for (const checked of ['true', 'false']) {
+      await gapSwitch.click();
+      assert.equal(await gapSwitch.getAttribute('aria-checked'), checked);
+      const clip = chartGroup.locator('.trace-sweep').first();
+      assert.match(await clip.evaluate(rect => getComputedStyle(rect).animationName), /reveal-trace/);
+      if (priorClip) assert.ok(await clip.evaluate((rect, older) => rect !== older, priorClip));
+      priorClip = await clip.elementHandle();
+    }
+
     await page.setViewportSize({ width: 1440, height: 1200 });
-    await capturePreview(page, 'detail');
+    await page.waitForFunction(() => {
+      const summary = document.querySelector('.detail-summary').getBoundingClientRect().height;
+      return [...document.querySelectorAll('.metric-chart')].every(chart =>
+        Math.abs(chart.getBoundingClientRect().height - summary) < 1);
+    });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForFunction(() => document.querySelector('.site-nav').getBoundingClientRect().top >= 23);
+    await capturePreview(page, 'detail', { fullPage: true });
+    await page.getByRole('button', { name: '切换到日间主题' }).click();
+    await page.locator('html[data-theme="light"]').waitFor();
+    await capturePreview(page, 'detail-light', { fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Detail overflows the mobile viewport');
+    await capturePreview(page, 'detail-mobile', { fullPage: true });
+
+    const nodeSelect = page.getByRole('combobox', { name: '切换节点', exact: true });
+    const secondaryNode = nodeSelect.locator('option').filter({ hasText: 'Frankfurt Archive' });
+    const primaryConnection = fixture.connections.find((entry) => entry.scope === primaryServerId && !entry.closed);
+    assert.ok(primaryConnection);
+    const priorCard = await page.locator('[data-chart="cpu"]').elementHandle();
+    let deliverNode;
+    let deliverHistory;
+    let waitingForHistory = false;
+    const holdNode = new Promise(resolve => { deliverNode = resolve; });
+    const holdHistory = new Promise(resolve => { deliverHistory = resolve; });
+    await page.route(url => url.pathname === '/api/server' && url.searchParams.get('id') === secondaryServerId, async route => {
+      await holdNode;
+      await route.continue();
+    }, { times: 1 });
+    await page.route(url => url.pathname === '/api/history/all' && url.searchParams.get('id') === secondaryServerId, async route => {
+      waitingForHistory = true;
+      await holdHistory;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await nodeSelect.selectOption(await secondaryNode.evaluate(option => option.value));
+      await page.locator('.detail-header[aria-busy="true"]').waitFor();
+      assert.equal(await detailOverview.getByRole('heading', { name: primaryServerName, exact: true }).count(), 1);
+      await page.locator('[data-chart="cpu"] .chart-plot').waitFor();
+      deliverNode();
+      await until(() => waitingForHistory, 'Selected node metadata did not trigger history');
+      assert.equal(await detailOverview.getByRole('heading', { name: primaryServerName, exact: true }).count(), 1);
+    } finally {
+      deliverNode();
+      deliverHistory();
+    }
+    await page.waitForURL((url) => url.hash.startsWith(`#/server/${secondaryServerId}`));
+    await page.getByRole('heading', { name: 'Frankfurt Archive', exact: true }).waitFor();
+    assert.equal(await detailOverview.getByText('6.1.0-33-amd64', { exact: true }).count(), 1);
+    assert.equal(await networkSpeed.innerText(), '—');
+    assert.ok(await page.locator('[data-chart="cpu"]').evaluate((current, before) => current === before, priorCard));
+    assert.ok(Math.abs(await detailOverview.locator('.node-heading').evaluate(headingAlignment, ['h1', '.status'])) < 1);
+    await until(() => primaryConnection.closed, 'Previous node retained its WebSocket');
+    await until(
+      () => fixture.connections.some((entry) => entry.scope === secondaryServerId && entry.socket && !entry.closed),
+      'Switching nodes did not connect to the selected node',
+    );
+    await until(() => calls(fixture, '/api/history/all').some(({ id }) => id === secondaryServerId), 'Selected node history was not requested');
+    assert.deepEqual(calls(fixture, '/api/server').map(({ id }) => id), [primaryServerId, secondaryServerId]);
+    assert.equal(calls(fixture, '/api/servers').length, 1);
   });
 });
 
@@ -281,7 +698,7 @@ test('public dashboard and detail use scoped live updates, one initial list, and
     });
     await page.goto(fixture.themeURL);
     const initial = await dashboardReady(page, fixture);
-    await page.getByRole('link', { name: 'Powered by CF Server Monitor' }).waitFor();
+    assert.equal(await page.getByRole('link', { name: 'Powered by CF Server Monitor', exact: true }).count(), 0);
     const probes = page.locator('.server-card').filter({ has: serverLink(page) }).locator('.node-probes');
     assert.equal(await probes.locator('li').count(), 2);
     assert.equal(await probes.locator('.probe-value').filter({ hasText: /Timeout$/ }).count(), 1);

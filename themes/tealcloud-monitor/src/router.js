@@ -10,6 +10,8 @@ export const router = createRouter({
     { path: '/:pathMatch(.*)*', name: 'not-found', component: { render: () => null } },
   ],
   scrollBehavior(to, from, savedPosition) {
-    return savedPosition ?? (to.fullPath === from.fullPath ? false : { top: 0 })
+    if (savedPosition) return savedPosition
+    if (to.fullPath === from.fullPath || (to.name === 'server' && from.name === 'server')) return false
+    return { top: 0 }
   },
 })

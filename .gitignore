@@ -14,8 +14,11 @@ pnpm-lock.yaml
 
 # 环境变量
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
 
 # IDE
 .vscode/
@@ -40,3 +43,8 @@ Thumbs.db
 # Cloudflare Workers
 .wrangler/
 dist/
+
+# 本地预览产物
+.preview/
+tealcloud-monitor-cards-*.png
+tealcloud-monitor-detail*.png

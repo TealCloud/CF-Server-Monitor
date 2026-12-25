@@ -47,6 +47,7 @@ export function createMonitor() {
     dashboardConfigs: {},
     server: null,
     history: [],
+    historyHours: null,
     hours: DEFAULT_HOURS,
     loading: true,
     historyLoading: false,
@@ -203,6 +204,7 @@ export function createMonitor() {
     Object.assign(state, {
       server: null,
       history: [],
+      historyHours: null,
       hours: DEFAULT_HOURS,
       historyLoading: false,
       error: '',
@@ -340,6 +342,7 @@ export function createMonitor() {
       const rows = Array.isArray(result) ? result : result?.rows;
       if (!Array.isArray(rows)) throw new Error('The Worker returned invalid history.');
       state.history = rows;
+      state.historyHours = hours;
       lastHistoryHours = hours;
     } catch (error) {
       if (!signal.aborted && !handleAccessError(error, source)) state.historyError = error.message;
@@ -351,13 +354,18 @@ export function createMonitor() {
     }
   }
 
+  function refreshHistory() {
+    if (view?.kind !== 'server' || historyJob) return;
+    lastHistoryHours = undefined;
+    return loadHistory();
+  }
+
   function setHours(value) {
     const hours = Number(value);
     if (view?.kind !== 'server' || !HISTORY_HOURS.includes(hours) || hours === state.hours) return;
     if (hours > 24 && !sources[view.index]?.config?.authorization) return;
     historyJob?.controller.abort();
     state.hours = hours;
-    state.history = [];
     lastHistoryHours = undefined;
     return loadHistory();
   }
@@ -486,5 +494,5 @@ export function createMonitor() {
     stopLive();
   }
 
-  return { state, start, enterDashboard, enterServer, leavePage, setHours, retry, resume, verifyTurnstile, dispose };
+  return { state, start, enterDashboard, enterServer, leavePage, setHours, refreshHistory, retry, resume, verifyTurnstile, dispose };
 }

@@ -1,15 +1,16 @@
 <script setup>
 import { computed } from 'vue'
 import {
-  ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Clock3, Cpu, Database, Gauge, HardDrive, MemoryStick,
+  ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, CircleDollarSign, Clock3, Cpu, Database, Gauge, HardDrive, MemoryStick,
 } from 'lucide-vue-next'
 import { formatBillingPrice, isEnabledFlag } from '../../../../src/frontend/utils/server.js'
 import { GB, getTrafficUsageBytes, normalizeTrafficLimitGb } from '../../../../src/utils/traffic.js'
 import {
-  byteAmount, flagUrl, formatBytes, formatNumber, isOnline, megabytes, numeric, osIconUrl,
-  percentage, serverTimestamp, timestamp,
+  byteAmount, flagUrl, formatBytes, formatNumber, formatUptime, isOnline, loadAverages,
+  megabytes, numeric, osIconUrl, percentage, timestamp,
 } from '../metrics.js'
 import NodeLatency from '../components/metrics/NodeLatency.vue'
+import TrafficDirectionIcon from '../components/TrafficDirectionIcon.vue'
 
 const props = defineProps({
   server: { type: Object, required: true },
@@ -45,7 +46,7 @@ const meters = computed(() => {
   const memory = percentage(server.ram_used, server.ram_total)
   const disk = percentage(server.disk_used, server.disk_total)
   const cores = numeric(server.cpu_cores)
-  const load = String(server.load_avg ?? '').trim().split(/[\s,]+/).slice(0, 3).map(numeric)
+  const load = loadAverages(server.load_avg)
   const firstLoad = load[0]
   return [
     {
@@ -96,18 +97,7 @@ const monthly = computed(() => {
   }
 })
 
-const uptime = computed(() => {
-  const boot = timestamp(props.server.boot_time)
-  const measuredAt = online.value ? props.now : serverTimestamp(props.server)
-  if (boot == null || measuredAt == null || measuredAt < boot) return ''
-  const minutes = Math.floor((measuredAt - boot) / 60_000)
-  const { value, unit } = minutes >= 1440
-    ? { value: Math.floor(minutes / 1440), unit: 'day' }
-    : minutes >= 60
-      ? { value: Math.floor(minutes / 60), unit: 'hour' }
-      : { value: minutes, unit: 'minute' }
-  return new Intl.NumberFormat(props.locale, { style: 'unit', unit, unitDisplay: 'short' }).format(value)
-})
+const uptime = computed(() => formatUptime(props.server, props.now, props.locale))
 
 const expiry = computed(() => {
   if (!isEnabledFlag(props.config?.show_expire)) return null
@@ -140,7 +130,6 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
         </span>
       </div>
       <div class="server-meta">
-        <span class="chip">{{ server.server_group || labels.defaultGroup }}</span>
         <span v-if="isEnabledFlag(server.ip_v4)" class="chip protocol">IPv4</span>
         <span v-if="isEnabledFlag(server.ip_v6)" class="chip protocol">IPv6</span>
         <span v-for="(tag, index) in tags" :key="index" class="chip">{{ tag }}</span>
@@ -151,54 +140,56 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
       </div>
     </header>
 
-    <dl class="resource-grid">
-      <div v-for="meter in meters" :key="meter.id" class="resource" :class="meter.id">
-        <dt><component :is="meter.icon" :size="16" aria-hidden="true" />{{ meter.label }}</dt>
-        <dd class="resource-value">{{ meter.text }}</dd>
-        <dd class="resource-detail">{{ meter.detail }}</dd>
-        <dd class="meter" aria-hidden="true">
-          <span :style="{ width: (meter.value ?? 0) + '%' }"></span>
-        </dd>
-      </div>
-    </dl>
-
-    <div class="transfer-grid">
-      <dl v-for="direction in directions" :key="direction.key" class="transfer" :class="direction.key">
-        <div class="transfer-rate">
-          <dt><component :is="direction.icon" :size="17" aria-hidden="true" />{{ direction.label }}</dt>
-          <dd><strong>{{ direction.speed?.value ?? '—' }}</strong><small v-if="direction.speed">{{ direction.speed.unit }}</small></dd>
-        </div>
-        <div class="transfer-total">
-          <dt>{{ direction.totalLabel }}</dt>
-          <dd>{{ formatBytes(direction.total, locale) }}</dd>
+    <div class="card-content">
+      <dl class="resource-grid">
+        <div v-for="meter in meters" :key="meter.id" class="resource" :class="meter.id">
+          <dt><component :is="meter.icon" :size="16" aria-hidden="true" />{{ meter.label }}</dt>
+          <dd class="resource-value">{{ meter.text }}</dd>
+          <dd class="resource-detail">{{ meter.detail }}</dd>
+          <dd class="meter" aria-hidden="true">
+            <span :style="{ width: (meter.value ?? 0) + '%' }"></span>
+          </dd>
         </div>
       </dl>
+
+      <div class="transfer-grid">
+        <dl v-for="direction in directions" :key="direction.key" class="transfer">
+          <div class="transfer-rate">
+            <dt><component :is="direction.icon" :size="16" aria-hidden="true" />{{ direction.label }}</dt>
+            <dd><strong>{{ direction.speed?.value ?? '—' }}</strong><small v-if="direction.speed">{{ direction.speed.unit }}</small></dd>
+          </div>
+          <div class="transfer-total">
+            <dt><TrafficDirectionIcon :outbound="direction.key === 'upload'" />{{ direction.totalLabel }}</dt>
+            <dd>{{ formatBytes(direction.total, locale) }}</dd>
+          </div>
+        </dl>
+      </div>
+
+      <dl v-if="monthly" class="quota">
+        <dt><Database :size="16" aria-hidden="true" />{{ monthly.limit ? labels.remainingTraffic : labels.traffic }}</dt>
+        <dd class="quota-value">{{ formatBytes(monthly.limit ? monthly.remaining : monthly.used, locale) }}</dd>
+        <dd v-if="monthly.limit" class="quota-detail" :title="labels.traffic">
+          {{ formatBytes(monthly.used, locale) }} / {{ formatBytes(monthly.limit, locale) }}
+        </dd>
+        <dd v-if="monthly.limit" class="meter" aria-hidden="true">
+          <span :style="{ width: (monthly.percent ?? 0) + '%' }"></span>
+        </dd>
+      </dl>
+
+      <NodeLatency :server="server" :config="config" :labels="labels" :locale="locale" />
     </div>
 
-    <dl v-if="monthly" class="quota">
-      <dt><Database :size="16" aria-hidden="true" />{{ monthly.limit ? labels.remainingTraffic : labels.traffic }}</dt>
-      <dd class="quota-value">{{ formatBytes(monthly.limit ? monthly.remaining : monthly.used, locale) }}</dd>
-      <dd v-if="monthly.limit" class="quota-detail" :title="labels.traffic">
-        {{ formatBytes(monthly.used, locale) }} / {{ formatBytes(monthly.limit, locale) }}
-      </dd>
-      <dd v-if="monthly.limit" class="meter" aria-hidden="true">
-        <span :style="{ width: (monthly.percent ?? 0) + '%' }"></span>
-      </dd>
-    </dl>
-
-    <NodeLatency :server="server" :config="config" :labels="labels" :locale="locale" />
-
     <dl v-if="uptime || expiry || price" class="card-footer">
-      <div v-if="uptime">
+      <div v-if="uptime" class="uptime">
         <dt><Clock3 :size="15" aria-hidden="true" />{{ labels.uptime }}</dt>
         <dd>{{ uptime }}</dd>
       </div>
-      <div v-if="expiry">
+      <div v-if="expiry" class="expiry">
         <dt><CalendarDays :size="15" aria-hidden="true" />{{ labels.expiry }}</dt>
         <dd :class="{ expired: expiry.expired }"><time :datetime="expiry.date">{{ expiry.label }}</time></dd>
       </div>
-      <div v-if="price">
-        <dt>{{ labels.price }}</dt>
+      <div v-if="price" class="price">
+        <dt><CircleDollarSign :size="15" aria-hidden="true" />{{ labels.price }}</dt>
         <dd>{{ price }}</dd>
       </div>
     </dl>
@@ -207,6 +198,11 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
 
 <style scoped>
 .server-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: subgrid;
+  grid-row: 1 / -1;
+  row-gap: 0;
   min-width: 0;
   padding: clamp(.9rem, 1.5vw, 1.26rem);
   border: 1px solid var(--border);
@@ -214,6 +210,10 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
   background: var(--card);
   font-variant-numeric: lining-nums tabular-nums;
 }
+
+.card-header, .card-content, .card-footer { grid-column: 1; }
+.card-header { grid-row: 1; }
+.card-content { grid-row: 2; container-type: inline-size; min-width: 0; }
 
 .card-heading {
   display: flex;
@@ -265,6 +265,8 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
   line-height: 1.45;
 }
 
+.server-meta:empty { display: none; }
+
 .chip {
   padding: .09rem .43rem;
   border: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
@@ -286,41 +288,34 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
 .resource-grid, .transfer-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: .9rem .95rem;
+  column-gap: .95rem;
   margin: 1.02rem 0 0;
 }
 
-.resource, .transfer { min-width: 0; }
-.resource, .quota {
+.resource, .transfer {
+  display: grid;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+
+.resource, .quota, .transfer-rate, .transfer-total {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: .35rem;
   align-items: baseline;
   line-height: 1.35;
 }
-.resource { --meter-color: var(--accent); }
+.resource { grid-row: span 3; --meter-color: var(--accent); }
+.resource:nth-child(-n + 2) { padding-bottom: .9rem; }
 .resource.memory { --meter-color: var(--series-secondary); }
 .resource.disk { --meter-color: var(--capacity-color); }
 .resource.load { --meter-color: var(--online); }
 
-.transfer-rate, .transfer-total {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: .24rem .5rem;
-  line-height: 1.35;
-}
-
 dt { color: var(--muted); font-size: .77rem; font-weight: 610; }
 dd { margin: 0; }
 
-.resource dt, .transfer-rate dt, .quota dt, .card-footer dt {
-  display: inline-flex;
-  gap: .33rem;
-  align-items: center;
-}
-
-dt svg { flex-shrink: 0; }
+dt svg { margin-inline-end: .33rem; vertical-align: -.22em; }
+.resource-value, .quota-value, .transfer dd { text-align: right; }
 .resource-value { font-size: .98rem; font-weight: 740; }
 .resource-detail, .quota-detail { grid-column: 1 / -1; color: var(--muted); font-size: .76rem; line-height: 1.4; }
 .resource-detail { margin-top: .23rem; }
@@ -347,39 +342,48 @@ dt svg { flex-shrink: 0; }
   border-top: 1px solid var(--border);
 }
 
-.transfer { margin: 0; }
+.transfer { grid-row: span 2; margin: 0; }
 .transfer-rate {
-  flex-wrap: wrap;
+  grid-template-columns: auto minmax(0, 1fr);
   color: var(--accent);
 }
 
-.transfer-rate svg { color: var(--series-secondary); }
-.download .transfer-rate svg { color: var(--online); }
-.transfer-rate dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .21rem; }
+.resource dt svg, .transfer dt svg { margin-inline-end: .16rem; }
+.transfer-rate svg { color: var(--accent); }
+.transfer-rate small { display: inline-block; margin-inline-start: .21rem; }
 .transfer-rate strong { font-size: 1.3rem; font-weight: 760; letter-spacing: -.035em; }
 .transfer-rate small, .transfer-total { color: var(--muted); font-size: .72rem; }
-.transfer-total { flex-wrap: wrap; margin-top: .32rem; }
-.transfer-total dt { font-size: inherit; }
+.transfer-total { margin-top: .32rem; }
 
 .quota { --meter-color: var(--online); }
 .quota-value { font-size: .88rem; font-weight: 730; }
 .quota-detail { margin-top: .22rem; text-align: right; }
 
 .card-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: .25rem .5rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: subgrid;
+  grid-row: 3 / -1;
+  gap: .25rem .34rem;
   font-size: .74rem;
+  line-height: 1.35;
 }
-.card-footer > div { display: inline-flex; gap: .33rem; align-items: baseline; }
+.card-footer > div {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: 1 / -1;
+  align-items: baseline;
+  min-width: 0;
+}
+.uptime { grid-column: 1; }
+.expiry { grid-column: 2; }
+.price { grid-column: 3; }
 .card-footer dd { font-weight: 640; }
 .card-footer .expired { color: var(--offline); }
 
-@media (max-width: 25rem) {
+@container (max-width: 15rem) {
   .resource-grid, .transfer-grid { column-gap: .7rem; }
-  .resource dt, .transfer-rate dt, .quota dt { gap: .24rem; }
+  dt svg { margin-inline-end: .24rem; }
   .transfer-rate strong { font-size: 1.16rem; }
 }
 </style>
