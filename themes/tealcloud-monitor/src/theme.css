@@ -58,7 +58,27 @@ body {
 button, select { font: inherit; color: inherit; }
 button:not(:disabled) { cursor: pointer; }
 a { color: var(--accent); text-underline-offset: 0.22em; }
-.initial-status { max-width: 38rem; margin: 4rem auto; padding-inline: 1.2rem; color: var(--muted); }
+
+.loading-state {
+  display: grid;
+  min-block-size: 5rem;
+  place-items: center;
+}
+.initial-status { min-block-size: 100svh; }
+.loading-spinner {
+  display: inline-block;
+  inline-size: var(--spinner-size, 1.8rem);
+  block-size: var(--spinner-size, 1.8rem);
+  border: .15rem solid var(--track);
+  border-block-start-color: var(--accent);
+  border-radius: 50%;
+  animation: monitor-spin .75s linear infinite;
+}
+@keyframes monitor-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .loading-spinner { animation: none; }
+}
+
 button:focus-visible, a:focus-visible, select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;

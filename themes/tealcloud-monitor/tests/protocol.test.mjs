@@ -12,6 +12,8 @@ import {
 
 const allowedApiRoutes = new Set(['/api/config', '/api/servers', '/api/server', '/api/history/all']);
 const challengeButton = 'Verify fixture challenge';
+const utcHour = new Date().getUTCHours();
+const daytimeZone = utcHour >= 8 && utcHour < 20 ? 'UTC' : 'Etc/GMT-12';
 
 function chromeExecutable() {
   const browserPaths = {
@@ -76,7 +78,7 @@ async function runScenario(options, check) {
   const fixture = await startProbeFixture(options);
   let context;
   try {
-    context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    context = await browser.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: daytimeZone });
     context.setDefaultTimeout(8_000);
     const page = await context.newPage();
     const errors = [];
@@ -192,6 +194,171 @@ async function capturePreview(page, mode, options = {}) {
   await page.screenshot({ path: resolve(directory, `tealcloud-monitor-${mode}.png`), animations: 'disabled', ...options });
 }
 
+async function holdRequest(page, match) {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route(match, async (route) => {
+    await held;
+    await route.continue();
+  });
+  return release;
+}
+
+async function checkSpinner(container) {
+  const ring = container.locator('.loading-spinner');
+  await ring.waitFor();
+  assert.equal((await container.innerText()).trim(), '');
+  assert.equal(await ring.evaluate(el => getComputedStyle(el).animationName), 'monitor-spin');
+}
+
+async function overviewRows(overview) {
+  return overview.locator('.detail-summary').evaluateAll(cards => cards.map(card =>
+    [...card.querySelectorAll('dt')].map(label => label.textContent.trim())));
+}
+
+const chineseOverviewRows = [
+  ['CPU', '操作系统', '内核版本', 'IP'],
+  ['内存', '磁盘', '负载', '运行时长'],
+  ['实时带宽', '最近上报', '累计流量', '本月流量'],
+];
+
+test('first-paint summary placeholders align and web fonts are optional', { timeout: 30_000 }, async () => {
+  await runScenario({ language: 'zh' }, async ({ page, fixture }) => {
+    const deliverBundle = await holdRequest(page, /\/assets\/index-[^/]+\.js$/);
+    const deliverList = await holdRequest(page, url => url.pathname === '/api/servers');
+    try {
+      await page.goto(fixture.themeURL, { waitUntil: 'commit' });
+      await checkSpinner(page.locator('.initial-status'));
+      const preloads = await page.locator('link[rel="preload"][as="font"]').evaluateAll(links =>
+        links.map(link => ({ url: link.href, crossOrigin: link.crossOrigin })));
+      assert.ok(preloads.every(link => link.crossOrigin === 'anonymous'));
+      for (const name of ['fugaz-one-latin-', 'noto-serif-latin-', 'noto-serif-sc-']) {
+        assert.ok(preloads.some(link => new URL(link.url).pathname.includes('/assets/' + name)));
+      }
+      const fontResponse = await fetch(preloads[0].url);
+      assert.equal(fontResponse.status, 200);
+      assert.match(fontResponse.headers.get('cache-control'), /immutable/);
+      await fontResponse.arrayBuffer();
+
+      deliverBundle();
+      await page.getByText('在线节点', { exact: true }).waitFor();
+      await checkSpinner(page.locator('.dashboard .loading-state'));
+      const values = page.locator('.dashboard-summary .summary-value strong');
+      assert.deepEqual(await values.allTextContents(), ['—', '—', '—', '—']);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        const offsets = await values.evaluateAll(items => items.map(item =>
+          item.getBoundingClientRect().top - item.closest('.summary-panel').getBoundingClientRect().top));
+        assert.ok(Math.max(...offsets) - Math.min(...offsets) < .5, 'Dash offsets at ' + width + 'px: ' + offsets);
+      }
+      const faces = await page.evaluate(() => [...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
+        .filter(rule => rule.type === CSSRule.FONT_FACE_RULE).map(rule => ({
+          family: rule.style.getPropertyValue('font-family').replaceAll(String.fromCharCode(34), ''),
+          display: rule.style.getPropertyValue('font-display'),
+        })));
+      for (const family of ['Fugaz One', 'Noto Serif Variable', 'Noto Serif SC']) {
+        assert.ok(faces.some(face => face.family === family), 'Missing font family ' + family);
+      }
+      assert.ok(faces.every(face => face.display === 'optional'));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await capturePreview(page, 'dashboard-loading');
+    } finally {
+      deliverBundle();
+      deliverList();
+    }
+    await dashboardReady(page, fixture);
+  });
+});
+
+test('detail reserves space during loading and restores the quota and node picker on reload', { timeout: 30_000 }, async () => {
+  await runScenario({ language: 'zh' }, async ({ page, fixture }) => {
+    await page.goto(fixture.themeURL);
+    await dashboardReady(page, fixture);
+    const deliverDetail = await holdRequest(page, url => url.pathname === '/api/server');
+    const deliverHistory = await holdRequest(page, url => url.pathname === '/api/history/all');
+    const overview = page.locator('.detail-overview');
+    const quota = overview.locator('.quota-value');
+    const widths = [1440, 960, 390, 320];
+    const heightsAtEachWidth = async (locator) => {
+      const heights = [];
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 900 });
+        const height = await locator.evaluate(element => new Promise(resolve => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(element.getBoundingClientRect().height)));
+        }));
+        heights.push(height);
+      }
+      await page.setViewportSize({ width: widths[0], height: 900 });
+      return heights;
+    };
+    const assertStableHeights = (area, loading, ready) => {
+      for (const [index, height] of ready.entries()) {
+        assert.ok(Math.abs(loading[index] - height) < 1,
+          area + ' height at ' + widths[index] + 'px changed from ' + loading[index] + 'px to ' + height + 'px');
+      }
+    };
+    let loadingHeights;
+    try {
+      await serverLink(page).click();
+      await overview.getByRole('heading', { name: primaryServerName, exact: true }).waitFor();
+      assert.deepEqual(await overviewRows(overview), chineseOverviewRows);
+      assert.match(await quota.innerText(), /16\.9 GiB\s*\/\s*1,000 GiB/);
+      await checkSpinner(page.locator('.history-initial'));
+      assert.equal(await page.locator('.metric-chart').count(), 0);
+      assert.equal(calls(fixture, '/api/server').length, 0);
+
+      const historyRequested = page.waitForRequest(request => new URL(request.url()).pathname === '/api/history/all');
+      deliverDetail();
+      await historyRequested;
+      await checkSpinner(page.locator('.history-initial'));
+      assert.equal(await page.locator('.metric-chart').count(), 0);
+      assert.equal(await overview.getByText('本月流量', { exact: true }).count(), 1);
+      loadingHeights = await heightsAtEachWidth(page.locator('.history-initial'));
+      await capturePreview(page, 'detail-loading');
+    } finally {
+      deliverDetail();
+      deliverHistory();
+    }
+    const diskIO = page.locator('[data-chart="disk-io"] .chart-plot');
+    await diskIO.waitFor();
+    const chartHeights = await heightsAtEachWidth(page.locator('.chart-grid').filter({ has: page.locator('.metric-chart') }));
+    assertStableHeights('History', loadingHeights, chartHeights);
+    const deliverReloadDetail = await holdRequest(page, url => url.pathname === '/api/server');
+    const deliverReloadHistory = await holdRequest(page, url => url.pathname === '/api/history/all');
+    const deliverNodeChoices = await holdRequest(page, url => url.pathname === '/api/servers');
+    const nodePicker = overview.getByRole('combobox', { name: '切换节点', exact: true });
+    try {
+      await page.reload();
+      await checkSpinner(overview.locator('.overview-pending'));
+      assert.equal(await overview.locator('h1').innerText(), '');
+      assert.equal(await overview.locator('.detail-summary').count(), 3);
+      const reservedHeights = await heightsAtEachWidth(overview);
+      await capturePreview(page, 'overview-loading', { fullPage: true });
+      deliverReloadDetail();
+      await overview.getByRole('heading', { name: primaryServerName, exact: true }).waitFor();
+      assert.match(await quota.innerText(), /16\.9 GiB\s*\/\s*1,000 GiB/);
+      assert.ok(await quota.locator('.quota-track').isVisible());
+      assert.deepEqual(await overviewRows(overview), chineseOverviewRows);
+      await checkSpinner(page.locator('.history-initial'));
+      deliverReloadHistory();
+      await diskIO.waitFor();
+      assert.equal(await nodePicker.count(), 0);
+      deliverNodeChoices();
+      await nodePicker.waitFor();
+      assertStableHeights('Overview', reservedHeights, await heightsAtEachWidth(overview));
+    } finally {
+      deliverReloadDetail();
+      deliverReloadHistory();
+      deliverNodeChoices();
+    }
+    await nodePicker.selectOption('0:' + secondaryServerId);
+    await overview.getByRole('heading', { name: 'Frankfurt Archive', exact: true }).waitFor();
+    await until(() => calls(fixture, '/api/server').some(({ id }) => id === secondaryServerId), 'Switching nodes after a reload did not request the selected node');
+    assert.equal(calls(fixture, '/api/servers').length, 2);
+    assert.deepEqual(calls(fixture, '/api/server').map(({ id }) => id), [primaryServerId, primaryServerId, secondaryServerId]);
+  });
+});
+
 test('Chinese appearance and responsive history view', { timeout: 30_000 }, async () => {
   await runScenario({ language: 'zh' }, async ({ page, fixture }) => {
     await page.addInitScript(() => {
@@ -220,7 +387,7 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
     assert.match(barColors[0], /rgb\(58, 143, 103\) 100%/);
     assert.match(barColors[1], /rgb\(200, 67, 60\) 0%/);
     const traffic = overview.locator('.traffic');
-    assert.match(await traffic.locator('.summary-value').innerText(), /27\.8\s+GiB/);
+    assert.match(await traffic.locator('.summary-value').innerText(), /42\.5\s+GiB/);
     const colorOf = element => getComputedStyle(element).color;
     assert.equal(await traffic.locator('.summary-value strong').evaluate(colorOf),
       await traffic.locator('.summary-label svg').evaluate(colorOf));
@@ -273,7 +440,7 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
     const iconBox = await bandwidth.locator('.summary-label svg').boundingBox();
     assert.ok(iconBox.x > labelBox.x + labelBox.width);
     const card = page.getByRole('article', { name: primaryServerName });
-    assert.match(await card.locator('.quota').innerText(), /997\.5 GiB[\s\S]*2\.5 GiB \/ 1,000 GiB/);
+    assert.match(await card.locator('.quota').innerText(), /983\.1 GiB[\s\S]*16\.9 GiB \/ 1,000 GiB/);
     assert.equal(await card.getByText('IPv6', { exact: true }).count(), 1);
     assert.equal(await card.getByText('到期', { exact: true }).count(), 1);
     const cards = page.locator('.server-card');
@@ -329,6 +496,37 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
       assert.ok(labels.every(y => Math.abs(y - alignment[0].labels[0]) < 1), 'Footer labels do not align');
       assert.ok(values.every(y => Math.abs(y - alignment[0].values[0]) < 1), 'Footer values do not align');
     }
+    for (const width of [1440, 1280, 1170, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const readings = await card.locator('.transfer-rate').evaluateAll(rows => {
+        const marker = document.createElement('span');
+        marker.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+        const baseline = element => {
+          element.prepend(marker);
+          const { y } = marker.getBoundingClientRect();
+          marker.remove();
+          return y;
+        };
+        return rows.map(row => {
+          const [label, amount, unit] = ['dt', 'strong', 'small'].map(selector => row.querySelector(selector));
+          return {
+            labelSize: getComputedStyle(label).fontSize,
+            unitSize: getComputedStyle(unit).fontSize,
+            labelOffset: baseline(label) - baseline(unit),
+            amountOffset: baseline(amount) - baseline(unit),
+            overflow: unit.getBoundingClientRect().right - row.getBoundingClientRect().right,
+          };
+        });
+      });
+      assert.equal(readings.length, 2);
+      for (const reading of readings) {
+        assert.equal(reading.unitSize, reading.labelSize);
+        assert.ok(Math.abs(reading.labelOffset) < 1 && Math.abs(reading.amountOffset) < 1,
+          'Rate reading wraps at ' + width + 'px: ' + JSON.stringify(reading));
+        assert.ok(reading.overflow < 1, 'Rate unit overflows the row at ' + width + 'px');
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     const filters = page.getByRole('group', { name: '按地区筛选' });
     const highlight = filters.locator('.region-filter-highlight');
     const filterBox = await filters.boundingBox();
@@ -474,7 +672,10 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
     const detailOverview = page.locator('.detail-overview');
     assert.equal(await page.locator('.return-link').evaluate(element => getComputedStyle(element).fontSize), summaryLabelSize);
     assert.equal(await detailOverview.getByText('内核版本', { exact: true }).count(), 1);
-    assert.equal(await detailOverview.getByText('6.8.0-60-generic', { exact: true }).count(), 1);
+    assert.equal(await detailOverview.getByText('6.1.0-42-amd64', { exact: true }).count(), 1);
+    assert.equal(await detailOverview.getByText('架构', { exact: true }).count(), 0);
+    assert.equal(await detailOverview.getByText('amd64', { exact: true }).count(), 0);
+    assert.equal(await detailOverview.getByText('磁盘', { exact: true }).count(), 1);
     assert.ok(Math.abs(await detailOverview.locator('.node-heading').evaluate(headingAlignment, ['h1', '.status'])) < 1);
     assert.equal(await detailOverview.locator('.detail-summary').count(), 3);
     assert.deepEqual(await detailOverview.getByRole('heading', { level: 2 }).allTextContents(), ['系统', '资源', '网络']);
@@ -484,7 +685,7 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
 
     const chartGroup = page.locator('.chart-grid:not([inert]) .metric-chart');
     const rateChart = chartGroup.filter({ has: page.getByRole('heading', { name: '实时网速', exact: true }) });
-    assert.equal(await rateChart.locator('.chart-reading strong').innerText(), '225.8 KiB/s');
+    assert.equal(await rateChart.locator('.chart-reading strong').innerText(), '461.6 KiB/s');
     assert.equal(await rateChart.locator('.legend-item').count(), 2);
     const loadMode = page.getByRole('button', { name: '负载', exact: true });
     const pingMode = page.getByRole('button', { name: 'Ping', exact: true });
@@ -505,9 +706,13 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
     await chartGroup.locator('svg').first().waitFor();
     assert.equal(await loadMode.getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('.history-period, .history-coverage').count(), 0);
-    for (const name of [/CPU/, /内存/, /磁盘/, /实时网速/, /连接数/, /进程数/]) {
-      assert.equal(await chartGroup.getByRole('heading', { name }).count(), 1);
-    }
+    const chartNames = ['CPU', '内存', '磁盘 I/O', '实时网速', '连接数', '进程数'];
+    assert.deepEqual(await chartGroup.getByRole('heading', { level: 3 }).allTextContents(), chartNames);
+    const diskIO = page.locator('[data-chart="disk-io"]');
+    await diskIO.locator('.chart-plot').waitFor();
+    assert.equal(await diskIO.locator('.trace').count(), 2);
+    assert.equal(await page.locator('[data-chart="memory"] .legend-item').count(), 1);
+    assert.match(await diskIO.locator('.legend').innerText(), /读取\s+96 KiB\/s[\s\S]*写入\s+480 KiB\/s/);
 
     await page.setViewportSize({ width: 1440, height: 620 });
     await page.evaluate(() => {
@@ -611,7 +816,7 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
     const secondaryNode = nodeSelect.locator('option').filter({ hasText: 'Frankfurt Archive' });
     const primaryConnection = fixture.connections.find((entry) => entry.scope === primaryServerId && !entry.closed);
     assert.ok(primaryConnection);
-    const priorCard = await page.locator('[data-chart="cpu"]').elementHandle();
+    const priorOverview = await detailOverview.elementHandle();
     let deliverNode;
     let deliverHistory;
     let waitingForHistory = false;
@@ -629,11 +834,13 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
     try {
       await nodeSelect.selectOption(await secondaryNode.evaluate(option => option.value));
       await page.locator('.detail-header[aria-busy="true"]').waitFor();
-      assert.equal(await detailOverview.getByRole('heading', { name: primaryServerName, exact: true }).count(), 1);
-      await page.locator('[data-chart="cpu"] .chart-plot').waitFor();
+      await detailOverview.getByRole('heading', { name: 'Frankfurt Archive', exact: true }).waitFor();
+      await checkSpinner(page.locator('.history-initial'));
+      assert.equal(await chartGroup.count(), 0);
       deliverNode();
       await until(() => waitingForHistory, 'Selected node metadata did not trigger history');
-      assert.equal(await detailOverview.getByRole('heading', { name: primaryServerName, exact: true }).count(), 1);
+      assert.deepEqual(await overviewRows(detailOverview), chineseOverviewRows);
+      await checkSpinner(page.locator('.history-initial'));
     } finally {
       deliverNode();
       deliverHistory();
@@ -642,7 +849,9 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
     await page.getByRole('heading', { name: 'Frankfurt Archive', exact: true }).waitFor();
     assert.equal(await detailOverview.getByText('6.1.0-33-amd64', { exact: true }).count(), 1);
     assert.equal(await networkSpeed.innerText(), '—');
-    assert.ok(await page.locator('[data-chart="cpu"]').evaluate((current, before) => current === before, priorCard));
+    await diskIO.getByText('该时间范围内暂无样本。', { exact: true }).waitFor();
+    assert.equal(await diskIO.locator('.trace').count(), 0);
+    assert.ok(await detailOverview.evaluate((current, before) => current === before, priorOverview));
     assert.ok(Math.abs(await detailOverview.locator('.node-heading').evaluate(headingAlignment, ['h1', '.status'])) < 1);
     await until(() => primaryConnection.closed, 'Previous node retained its WebSocket');
     await until(
@@ -664,6 +873,13 @@ test('dashboard honors visibility settings for price, expiration, and traffic qu
     const card = page.getByRole('article', { name: primaryServerName });
     assert.equal(await card.getByText('Expires', { exact: true }).count(), 0);
     assert.equal(await card.getByText('Cost', { exact: true }).count(), 0);
+    await page.goto(fixture.themeURL + 'server/' + primaryServerId);
+    await page.reload();
+    const overview = page.locator('.detail-overview');
+    await overview.getByRole('heading', { name: 'Network', exact: true }).waitFor();
+    const month = overview.locator('.detail-row').filter({ hasText: 'Monthly traffic' });
+    assert.equal(await month.locator('dd').innerText(), '—');
+    assert.deepEqual((await overviewRows(overview)).map(rows => rows.length), [4, 4, 4]);
   });
 });
 
@@ -755,6 +971,14 @@ test('public Turnstile uses one validation and reuses its credential after reloa
     assert.equal(calls(fixture, '/api/config').filter(({ fresh }) => fresh).length, 1);
     assert.equal(calls(fixture, '/api/servers').length, 2);
     assert.ok(calls(fixture, '/api/servers')[1].verified);
+    await serverLink(page).click();
+    const nodePicker = page.getByRole('combobox', { name: 'Switch node', exact: true });
+    await nodePicker.waitFor();
+    await page.reload();
+    await nodePicker.waitFor();
+    assert.equal(calls(fixture, '/api/servers').length, 3);
+    assert.ok(calls(fixture, '/api/servers')[2].verified);
+    assert.equal(calls(fixture, '/api/config').filter(({ fresh }) => fresh).length, 1);
   });
 });
 

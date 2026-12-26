@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, loadEnv } from 'vite'
@@ -14,8 +15,10 @@ function themeFonts(assetsDir) {
     name: 'tealcloud-theme-fonts',
     enforce: 'pre',
     transform(source, id) {
-      if (!id.includes('/@fontsource/') || !id.endsWith('.css')) return
-      return source.replace(/,\s*url\([^)]*\.woff\)\s+format\(['"]woff['"]\)/g, '')
+      if (!/\/@fontsource(?:-variable)?\//.test(id) || !id.endsWith('.css')) return
+      return source
+        .replace(/,\s*url\([^)]*\.woff\)\s+format\(['"]woff['"]\)/g, '')
+        .replace(/font-display:\s*swap\b/g, 'font-display: optional')
     },
     generateBundle() {
       for (const [name, packageName] of Object.entries(fonts)) {
@@ -25,6 +28,25 @@ function themeFonts(assetsDir) {
           source: readFileSync(new URL(`./node_modules/${packageName}/LICENSE`, import.meta.url), 'utf8'),
         })
       }
+    },
+  }
+}
+
+function themePreference(assetsDir, base) {
+  const source = readFileSync(new URL('./src/theme-preference.js', import.meta.url), 'utf8')
+  const version = createHash('sha256').update(source).digest('hex').slice(0, 12)
+  const fileName = assetsDir + '/theme-preference-' + version + '.js'
+  return {
+    name: 'tealcloud-theme-preference',
+    transformIndexHtml(_html, { server }) {
+      return [{
+        tag: 'script',
+        attrs: { src: server ? '/src/theme-preference.js' : base + fileName },
+        injectTo: 'head-prepend',
+      }]
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName, source })
     },
   }
 }
@@ -85,11 +107,14 @@ function htmlConfig(env) {
 export default defineConfig(({ mode }) => {
   const embedded = mode === 'worker'
   const assetsDir = embedded ? 'tealcloud-monitor-assets' : 'assets'
+  const base = embedded ? '/' : './'
   const plugins = [vue(), themeFonts(assetsDir)]
   if (!embedded) plugins.push(htmlConfig({ ...loadEnv(mode, process.cwd(), ''), ...process.env }))
 
+  plugins.push(themePreference(assetsDir, base))
+
   return {
-    base: embedded ? '/' : './',
+    base,
     publicDir: false,
     plugins,
     build: { assetsDir, assetsInlineLimit: 0 },

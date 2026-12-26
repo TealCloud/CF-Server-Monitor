@@ -2,8 +2,8 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  ArrowDown, ArrowDownUp, ArrowLeft, ArrowUp, Box, ChevronDown, CircuitBoard, Clock3, Cpu, Database,
-  Gauge, HardDrive, Layers3, ListTree, MemoryStick, Monitor, Network, Radio, RefreshCw, Terminal,
+  ArrowDown, ArrowLeft, ArrowUp, ChevronDown, CircuitBoard, Clock3, Cpu, Database,
+  Gauge, HardDrive, ListTree, MemoryStick, Monitor, Network, Radio, RefreshCw, Terminal,
 } from 'lucide-vue-next'
 import { isEnabledFlag } from '../../../../src/frontend/utils/server.js'
 import { GB, getTrafficUsageBytes, normalizeTrafficLimitGb } from '../../../../src/utils/traffic.js'
@@ -26,7 +26,6 @@ const props = defineProps({
   hours: { type: Number, default: 0.167 },
   loading: Boolean,
   historyLoading: Boolean,
-  switchingServer: Boolean,
   error: { type: String, default: '' },
   historyError: { type: String, default: '' },
   locale: { type: String, default: 'en' },
@@ -36,6 +35,7 @@ defineEmits(['update:hours', 'refresh-history', 'retry'])
 
 const router = useRouter()
 const labels = computed(() => viewLabels(props.locale))
+const overviewPending = computed(() => props.loading && !props.server && !props.error)
 const now = useStatusClock(() => props.server ? [props.server] : [])
 const online = computed(() => isOnline(props.server, now.value))
 const flag = computed(() => props.server ? flagUrl(props.server) : '')
@@ -84,7 +84,22 @@ watch(summaryGrid, (grid, _, onCleanup) => {
   onCleanup(() => observer.disconnect())
 })
 
+const overviewKey = computed(() => props.server ? serverKey(props.server) : null)
+const paintedOverview = ref(null)
+watch(overviewKey, (key, _, onCleanup) => {
+  if (!key) return
+  // Give the browser a frame to paint the overview before mounting the charts.
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(() => { paintedOverview.value = key })
+  })
+  onCleanup(() => cancelAnimationFrame(frame))
+}, { immediate: true, flush: 'post' })
+
 const chartHours = computed(() => props.historyHours ?? props.hours)
+const firstHistoryPending = computed(() => !props.historyError && (
+  paintedOverview.value !== overviewKey.value ||
+  (props.historyHours == null && (props.loading || props.historyLoading))
+))
 const rangeLabel = hours => hours === 0.167 ? labels.value.realTime : periodLabel(hours, props.locale)
 const viewOptions = computed(() => [
   { value: 'load', label: labels.value.load },
@@ -117,47 +132,39 @@ function capacityLine(used, total) {
 }
 
 const ram = computed(() => capacityLine(props.server?.ram_used, props.server?.ram_total))
-const swap = computed(() => capacityLine(props.server?.swap_used, props.server?.swap_total))
 const disk = computed(() => capacityLine(props.server?.disk_used, props.server?.disk_total))
 const loadText = computed(() => {
   const values = loadAverages(props.server?.load_avg)
   return values.some(value => value != null) ? values.map(value => formatNumber(value, props.locale, 2)).join(' / ') : ''
 })
-const currentGpus = computed(() => parseGpuInfo(props.server?.gpu_info))
 const cores = computed(() => {
   const count = numeric(props.server?.cpu_cores)
   return count > 0 ? formatNumber(count, props.locale, 0) + ' ' + labels.value.cores : ''
 })
 const systemRows = computed(() => {
   const server = props.server
-  if (!server) return []
   const protocols = [
-    isEnabledFlag(server.ip_v4) && 'IPv4',
-    isEnabledFlag(server.ip_v6) && 'IPv6',
+    isEnabledFlag(server?.ip_v4) && 'IPv4',
+    isEnabledFlag(server?.ip_v6) && 'IPv6',
   ].filter(Boolean).join(' / ')
   return [
-    { label: 'CPU', icon: Cpu, value: [server.cpu_info, cores.value].filter(Boolean).join(' · ') },
-    { label: labels.value.operatingSystem, icon: Monitor, value: server.os || server.system },
-    { label: labels.value.kernelVersion, icon: Terminal, value: String(server.kernel_version || '').trim() || '—' },
-    { label: labels.value.architecture, icon: Layers3, value: server.arch },
-    { label: labels.value.virtualization, icon: Box, value: server.virtualization || server.virtualization_type },
-    { label: 'GPU', icon: CircuitBoard, value: currentGpus.value.map(gpu => gpu.name || 'GPU').join(' / ') },
+    { label: 'CPU', icon: Cpu, value: [server?.cpu_info, cores.value].filter(Boolean).join(' · ') },
+    { label: labels.value.operatingSystem, icon: Monitor, value: server?.os || server?.system },
+    { label: labels.value.kernelVersion, icon: Terminal, value: String(server?.kernel_version || '').trim() },
     { label: 'IP', icon: Network, value: protocols },
-  ].filter(item => item.value)
+  ]
 })
 const resourceRows = computed(() => [
   { label: labels.value.memory, icon: MemoryStick, value: ram.value },
-  { label: labels.value.swap, icon: ArrowDownUp, value: swap.value },
   { label: labels.value.storage, icon: HardDrive, value: disk.value },
   { label: labels.value.load, icon: Gauge, value: loadText.value },
   { label: labels.value.uptime, icon: Clock3, value: formatUptime(props.server, now.value, props.locale) },
-].filter(item => item.value))
+])
 const directionRows = computed(() => {
   const server = props.server
-  if (!server) return []
   return [
-    { key: 'up', icon: ArrowUp, name: labels.value.send, totalName: labels.value.outbound, speed: server.net_out_speed, total: server.net_tx },
-    { key: 'down', icon: ArrowDown, name: labels.value.receive, totalName: labels.value.inbound, speed: server.net_in_speed, total: server.net_rx },
+    { key: 'up', icon: ArrowUp, name: labels.value.send, totalName: labels.value.outbound, speed: server?.net_out_speed, total: server?.net_tx },
+    { key: 'down', icon: ArrowDown, name: labels.value.receive, totalName: labels.value.inbound, speed: server?.net_in_speed, total: server?.net_rx },
   ]
 })
 const monthly = computed(() => {
@@ -213,9 +220,7 @@ function countLabel(value) {
 }
 
 function diskRate(row, direction) {
-  const disk = row.disk
-  if (!disk || Array.isArray(disk) || typeof disk !== 'object') return undefined
-  return numeric(disk[direction + '_bps']) ?? undefined
+  return numeric(row.disk?.[direction + '_bps']) ?? numeric(row['disk_' + direction + '_bps']) ?? undefined
 }
 
 function keepChart(chart) {
@@ -236,19 +241,18 @@ const loadCharts = computed(() => {
     },
     {
       key: 'memory', title: names.memory, icon: MemoryStick, accent: colors[1], format: percentLabel, maximum: 100,
-      summary: ram.value, note: swap.value && names.swap + ' ' + swap.value,
+      summary: ram.value,
+      series: [series(names.memory, colors[1], row => percentage(row.ram_used, row.ram_total) ?? undefined)],
+    },
+    {
+      key: 'disk-io', title: names.diskIO, icon: HardDrive, accent: colors[2], format: formatRate,
       series: [
-        series(names.memory, colors[1], row => percentage(row.ram_used, row.ram_total) ?? undefined),
-        series(names.swap, colors[2], row => percentage(row.swap_used, row.swap_total) ?? undefined),
+        series(names.read, colors[0], row => diskRate(row, 'read')),
+        series(names.write, colors[1], row => diskRate(row, 'write')),
       ],
     },
     {
-      key: 'disk', title: names.storage, icon: HardDrive, accent: colors[2], format: percentLabel, maximum: 100,
-      summary: disk.value,
-      series: [series(names.storage, colors[2], row => percentage(row.disk_used, row.disk_total) ?? undefined)],
-    },
-    {
-      key: 'network', title: names.transfer, icon: Network, accent: colors[3], format: formatRate,
+      key: 'network', title: names.transfer, icon: Gauge, accent: colors[3], format: formatRate,
       summary: online.value ? formatRate(totalSpeed) : '',
       series: [
         series(names.send, colors[1], row => numeric(row.net_out_speed) ?? undefined),
@@ -282,16 +286,8 @@ const loadCharts = computed(() => {
       row => loadAverages(row.load_avg)[index] ?? undefined,
     )),
   }
-  const diskIO = {
-    key: 'disk-io', title: names.diskIO, icon: HardDrive, accent: colors[2], format: formatRate,
-    series: [
-      series(names.read, colors[0], row => diskRate(row, 'read')),
-      series(names.write, colors[1], row => diskRate(row, 'write')),
-    ],
-  }
   charts.push(connections, processes)
   if (!keepChart(processes) && load.series.some(item => item.points.length > 1)) charts.push(load)
-  if (keepChart(diskIO)) charts.push(diskIO)
 
   const gpus = new Map()
   for (const row of historyRows.value) {
@@ -337,7 +333,7 @@ const chartGroups = computed(() => {
     </RouterLink>
 
     <section class="detail-overview" aria-labelledby="server-detail-heading">
-      <header class="detail-header" :aria-busy="switchingServer">
+      <header class="detail-header" :aria-busy="loading">
         <div class="node-heading">
           <img
             v-if="flag"
@@ -348,7 +344,7 @@ const chartGroups = computed(() => {
             height="18"
             @error="$event.currentTarget.hidden = true"
           />
-          <h1 id="server-detail-heading">{{ server?.name || labels.server }}</h1>
+          <h1 id="server-detail-heading" :aria-label="server?.name ? null : labels.server">{{ server?.name }}</h1>
           <span v-if="server" class="status" :class="{ online }">
             <span aria-hidden="true"></span>{{ online ? labels.online : labels.offline }}
           </span>
@@ -356,8 +352,8 @@ const chartGroups = computed(() => {
 
         <label v-if="server && otherServers.length" class="node-select">
           <span class="sr-only">{{ labels.switchNode }}</span>
-          <select value="" :disabled="switchingServer" @change="selectServer">
-            <option value="" disabled>{{ switchingServer ? labels.loading : labels.switchNode }}</option>
+          <select value="" :disabled="loading" @change="selectServer">
+            <option value="" disabled>{{ labels.switchNode }}</option>
             <option v-for="node in otherServers" :key="serverKey(node)" :value="serverKey(node)">
               {{ node.name || labels.server }} · {{ isOnline(node, now) ? labels.online : labels.offline }}
             </option>
@@ -370,71 +366,80 @@ const chartGroups = computed(() => {
         <p>{{ error }}</p>
         <button type="button" class="detail-button" @click="$emit('retry')">{{ labels.retry }}</button>
       </div>
-      <p v-else-if="loading && !server" class="notice" role="status">{{ labels.loading }}</p>
 
-      <div v-if="server" ref="summaryGrid" class="detail-summary-grid">
-        <section class="detail-summary">
-          <h2>{{ labels.system }}</h2>
-          <dl>
-            <div v-for="row in systemRows" :key="row.label" class="detail-row">
-              <dt><component :is="row.icon" :size="15" aria-hidden="true" />{{ row.label }}</dt>
-              <dd>{{ row.value }}</dd>
-            </div>
-          </dl>
-        </section>
+      <div v-if="server || overviewPending" class="overview-body">
+        <div
+          ref="summaryGrid"
+          class="detail-summary-grid"
+          :class="{ 'summary-grid--pending': overviewPending }"
+          :aria-hidden="overviewPending"
+        >
+          <section class="detail-summary">
+            <h2>{{ labels.system }}</h2>
+            <dl>
+              <div v-for="row in systemRows" :key="row.label" class="detail-row">
+                <dt><component :is="row.icon" :size="15" aria-hidden="true" />{{ row.label }}</dt>
+                <dd>{{ row.value || '—' }}</dd>
+              </div>
+            </dl>
+          </section>
 
-        <section class="detail-summary">
-          <h2>{{ labels.resourceInfo }}</h2>
-          <dl>
-            <div v-for="row in resourceRows" :key="row.label" class="detail-row">
-              <dt><component :is="row.icon" :size="15" aria-hidden="true" />{{ row.label }}</dt>
-              <dd>{{ row.value }}</dd>
-            </div>
-          </dl>
-        </section>
+          <section class="detail-summary">
+            <h2>{{ labels.resourceInfo }}</h2>
+            <dl>
+              <div v-for="row in resourceRows" :key="row.label" class="detail-row">
+                <dt><component :is="row.icon" :size="15" aria-hidden="true" />{{ row.label }}</dt>
+                <dd>{{ row.value || '—' }}</dd>
+              </div>
+            </dl>
+          </section>
 
-        <section class="detail-summary">
-          <h2>{{ labels.network }}</h2>
-          <dl>
-            <div class="detail-row">
-              <dt><Gauge :size="15" aria-hidden="true" />{{ labels.bandwidth }}</dt>
-              <dd v-if="online" class="direction-pair">
-                <span v-for="direction in directionRows" :key="direction.key">
-                  <component :is="direction.icon" :size="14" aria-hidden="true" />
-                  <span class="sr-only">{{ direction.name }}</span>
-                  {{ formatRate(direction.speed) }}
-                </span>
-              </dd>
-              <dd v-else>—</dd>
-            </div>
-            <div class="detail-row">
-              <dt><Clock3 :size="15" aria-hidden="true" />{{ labels.lastReport }}</dt>
-              <dd>{{ reportLabel }}</dd>
-            </div>
-            <div class="detail-row">
-              <dt><HardDrive :size="15" aria-hidden="true" />{{ labels.cumulativeTraffic }}</dt>
-              <dd class="direction-pair">
-                <span v-for="direction in directionRows" :key="direction.key">
-                  <TrafficDirectionIcon :outbound="direction.key === 'up'" :size="14" />
-                  <span class="sr-only">{{ direction.totalName }}</span>
-                  {{ formatBytes(direction.total, locale) }}
-                </span>
-              </dd>
-            </div>
-            <div v-if="monthly" class="detail-row">
-              <dt><Database :size="15" aria-hidden="true" />{{ labels.traffic }}</dt>
-              <dd :class="{ 'quota-value': monthly.limit }">
-                {{ formatBytes(monthly.used, locale) }}
-                <template v-if="monthly.limit">
-                  / {{ formatBytes(monthly.limit, locale) }}
-                  <span class="quota-track" aria-hidden="true">
-                    <span :style="{ width: monthly.percent + '%' }"></span>
+          <section class="detail-summary">
+            <h2>{{ labels.network }}</h2>
+            <dl>
+              <div class="detail-row">
+                <dt><Gauge :size="15" aria-hidden="true" />{{ labels.bandwidth }}</dt>
+                <dd v-if="online || overviewPending" class="direction-pair">
+                  <span v-for="direction in directionRows" :key="direction.key">
+                    <component :is="direction.icon" :size="14" aria-hidden="true" />
+                    <span class="sr-only">{{ direction.name }}</span>
+                    {{ formatRate(direction.speed) }}
                   </span>
-                </template>
-              </dd>
-            </div>
-          </dl>
-        </section>
+                </dd>
+                <dd v-else>—</dd>
+              </div>
+              <div class="detail-row">
+                <dt><Clock3 :size="15" aria-hidden="true" />{{ labels.lastReport }}</dt>
+                <dd>{{ reportLabel }}</dd>
+              </div>
+              <div class="detail-row">
+                <dt><HardDrive :size="15" aria-hidden="true" />{{ labels.cumulativeTraffic }}</dt>
+                <dd class="direction-pair">
+                  <span v-for="direction in directionRows" :key="direction.key">
+                    <TrafficDirectionIcon :outbound="direction.key === 'up'" :size="14" />
+                    <span class="sr-only">{{ direction.totalName }}</span>
+                    {{ formatBytes(direction.total, locale) }}
+                  </span>
+                </dd>
+              </div>
+              <div class="detail-row">
+                <dt><Database :size="15" aria-hidden="true" />{{ labels.traffic }}</dt>
+                <dd class="quota-value">
+                  <span>
+                    {{ monthly ? formatBytes(monthly.used, locale) : '—' }}
+                    <template v-if="monthly?.limit"> / {{ formatBytes(monthly.limit, locale) }}</template>
+                  </span>
+                  <span class="quota-track" :class="{ 'quota-track--empty': !monthly?.limit }" aria-hidden="true">
+                    <span v-if="monthly?.limit" :style="{ width: monthly.percent + '%' }"></span>
+                  </span>
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+        <div v-if="overviewPending" class="overview-pending" role="status" :aria-label="labels.loading">
+          <span class="loading-spinner" aria-hidden="true"></span>
+        </div>
       </div>
     </section>
 
@@ -445,7 +450,7 @@ const chartGroups = computed(() => {
           class="periods"
           :model-value="hours"
           :options="periodOptions"
-          :disabled="switchingServer"
+          :disabled="loading"
           :aria-label="labels.range"
           @update:model-value="$emit('update:hours', $event)"
         />
@@ -470,7 +475,7 @@ const chartGroups = computed(() => {
             <button
               type="button"
               class="detail-button"
-              :disabled="historyLoading || switchingServer"
+              :disabled="loading || historyLoading"
               @click="$emit('refresh-history')"
             >
               <RefreshCw :size="15" aria-hidden="true" />{{ labels.refresh }}
@@ -483,8 +488,12 @@ const chartGroups = computed(() => {
           <button type="button" class="detail-button" @click="$emit('refresh-history')">{{ labels.retry }}</button>
         </div>
         <div class="history-body" :style="chartMinHeight ? { '--metric-card-min-height': chartMinHeight } : null">
+          <div v-if="firstHistoryPending" class="chart-grid history-initial" role="status" :aria-label="labels.loading">
+            <span v-for="chart in loadCharts" :key="chart.key" class="history-chart-space" aria-hidden="true"></span>
+            <span class="loading-spinner" aria-hidden="true"></span>
+          </div>
           <div
-            v-for="group in chartGroups"
+            v-for="group in firstHistoryPending ? [] : chartGroups"
             :key="group.key"
             class="chart-grid"
             :class="{ 'ping-grid': group.key === 'ping', 'chart-grid--inactive': pingMode && group.key === 'load' }"
@@ -515,7 +524,9 @@ const chartGroups = computed(() => {
               </template>
             </MetricChart>
           </div>
-          <p v-if="historyLoading" class="history-pending" role="status">{{ labels.loading }}</p>
+          <div v-if="historyLoading && !firstHistoryPending" class="history-pending" role="status" :aria-label="labels.loading">
+            <span class="loading-spinner" aria-hidden="true"></span>
+          </div>
         </div>
       </div>
     </section>
@@ -558,7 +569,9 @@ const chartGroups = computed(() => {
 .history-panel { overflow-anchor: none; }
 
 .detail-header {
+  --node-select-height: 2.15rem;
   display: flex;
+  min-block-size: var(--node-select-height);
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -580,6 +593,7 @@ h1 {
   font-size: clamp(1.35rem, 1.12rem + 1.15vw, 2.08rem);
   font-weight: 780;
   line-height: 1.23;
+  min-block-size: 1lh;
   letter-spacing: -.035em;
   overflow-wrap: anywhere;
 }
@@ -614,6 +628,8 @@ h2 { font-size: .96rem; font-weight: 750; line-height: 1.35; }
 }
 .node-select select {
   appearance: none;
+  display: block;
+  min-block-size: var(--node-select-height);
   width: 100%;
   min-width: 0;
   max-width: 14rem;
@@ -641,7 +657,9 @@ h2 { font-size: .96rem; font-weight: 750; line-height: 1.35; }
   gap: .75rem;
 }
 
-.detail-summary-grid { margin-top: .9rem; }
+.overview-body { position: relative; margin-top: .9rem; }
+.summary-grid--pending .detail-summary > * { visibility: hidden; }
+.overview-pending { position: absolute; inset: 0; display: grid; place-items: center; }
 .detail-summary {
   min-width: 0;
   padding: .72rem .87rem .36rem;
@@ -688,6 +706,7 @@ h2 { font-size: .96rem; font-weight: 750; line-height: 1.35; }
 
 .quota-value { display: grid; gap: .35rem; }
 .quota-track { height: .3rem; overflow: hidden; border-radius: 99px; background: var(--track); }
+.quota-track--empty { visibility: hidden; }
 .quota-track span { display: block; height: 100%; border-radius: inherit; background: var(--online); }
 
 .history-controls, .history-tools {
@@ -754,20 +773,31 @@ h2 { font-size: .96rem; font-weight: 750; line-height: 1.35; }
 .gap-state { min-inline-size: 2em; text-align: center; }
 
 .history-body { position: relative; }
+.history-initial {
+  position: relative;
+  border-radius: 1rem;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.history-chart-space { min-block-size: var(--metric-card-min-height, 11.5rem); }
+.history-initial .loading-spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
 .chart-grid--inactive { visibility: hidden; }
 .history-pending {
+  --spinner-size: 1rem;
+  display: grid;
+  place-items: center;
   position: absolute;
   z-index: 1;
   inset: .38rem auto auto 50%;
   transform: translateX(-50%);
-  width: max-content;
-  margin: 0;
-  padding: .26rem .62rem;
+  padding: .33rem;
   border: 1px solid var(--border);
-  border-radius: .55rem;
+  border-radius: 50%;
   background: var(--surface);
-  color: var(--muted);
-  font-size: .76rem;
   pointer-events: none;
 }
 
@@ -809,5 +839,18 @@ h2 { font-size: .96rem; font-weight: 750; line-height: 1.35; }
   .history-controls { flex-direction: column; gap: .45rem; }
   .history-heading { align-items: flex-start; }
   .detail-summary { padding-inline: .69rem; }
+}
+
+@media (max-width: 32rem) {
+  .detail-header { display: grid; grid-template-rows: auto var(--node-select-height); }
+  .node-select { grid-row: 2; justify-self: end; }
+}
+
+@media (max-width: 29rem) {
+  .detail-summary:first-child .detail-row:nth-child(-n + 2) dd { min-block-size: 2lh; }
+}
+
+@media (max-width: 22rem) {
+  .detail-summary:last-child .detail-row:first-child dd { min-block-size: calc(2lh + .15rem); }
 }
 </style>

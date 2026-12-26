@@ -1,6 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
-
-const preferenceKey = 'cfsm-display-mode'
+import { onBeforeUnmount, ref } from 'vue'
 
 export function readMeta(name) {
   return document.querySelector(`meta[name="${name}"]`)?.content?.trim() || ''
@@ -26,59 +24,18 @@ export function imageFor(config) {
   }
 }
 
-function sessionMode() {
-  try {
-    const saved = sessionStorage.getItem(preferenceKey)
-    return saved === 'light' || saved === 'dark' ? saved : null
-  } catch {
-    return null
-  }
-}
-
-function themeAt(date) {
-  const hour = date.getHours()
-  return hour >= 20 || hour < 8 ? 'dark' : 'light'
-}
-
-export function useAppearance(config) {
-  const clockTheme = ref(themeAt(new Date()))
-  const manual = ref(sessionMode())
-  const theme = computed(() => {
-    const preferred = config.value?.preferred_theme
-    return manual.value ?? (preferred === 'dark' || preferred === 'light' ? preferred : clockTheme.value)
-  })
-  let timer
-
-  function syncClock() {
-    clearTimeout(timer)
-    if (manual.value) return
-    const now = new Date()
-    clockTheme.value = themeAt(now)
-    const next = new Date(now)
-    next.setHours(clockTheme.value === 'dark' ? 8 : 20, 0, 0, 0)
-    if (now.getHours() >= 20) next.setDate(next.getDate() + 1)
-    timer = setTimeout(syncClock, Math.max(50, next.getTime() - now.getTime()))
-  }
+export function useAppearance() {
+  const root = document.documentElement
+  const readTheme = () => root.dataset.theme === 'dark' ? 'dark' : 'light'
+  const theme = ref(readTheme())
+  const syncTheme = () => { theme.value = readTheme() }
+  document.addEventListener('site-theme-change', syncTheme)
+  onBeforeUnmount(() => document.removeEventListener('site-theme-change', syncTheme))
 
   function toggleTheme() {
-    manual.value = theme.value === 'dark' ? 'light' : 'dark'
-    clearTimeout(timer)
-    try {
-      sessionStorage.setItem(preferenceKey, manual.value)
-    } catch {
-      // A tab can still switch its palette when storage is unavailable.
-    }
+    const mode = theme.value === 'dark' ? 'light' : 'dark'
+    document.dispatchEvent(new CustomEvent('site-theme-select', { detail: mode }))
   }
-
-  onMounted(() => {
-    syncClock()
-    window.addEventListener('focus', syncClock)
-  })
-  onBeforeUnmount(() => {
-    clearTimeout(timer)
-    window.removeEventListener('focus', syncClock)
-  })
-  watchEffect(() => { document.documentElement.dataset.theme = theme.value })
 
   return { theme, toggleTheme }
 }

@@ -150,7 +150,7 @@ const assets = computed(() => {
   --panel-accent: var(--accent);
   --detail-line-height: .9rem;
   display: grid;
-  grid-template-rows: auto minmax(2.6rem, 1fr) auto;
+  grid-template-rows: auto minmax(2.6rem, 1fr) minmax(var(--detail-line-height), auto);
   gap: .32rem;
   min-width: 0;
   min-height: 7.15rem;

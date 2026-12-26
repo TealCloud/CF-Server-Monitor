@@ -63,7 +63,9 @@ function serverConfig(server) {
       <p>{{ error }}</p>
       <button type="button" class="action-button" @click="$emit('retry')">{{ labels.retry }}</button>
     </div>
-    <p v-if="loading && !servers.length" class="notice" role="status">{{ labels.loading }}</p>
+    <div v-if="loading && !servers.length" class="loading-state" role="status" :aria-label="labels.loading">
+      <span class="loading-spinner" aria-hidden="true"></span>
+    </div>
     <p v-else-if="!servers.length && !error" class="notice">{{ labels.noServers }}</p>
 
     <div v-if="servers.length" ref="regionFilterBar" class="region-filter" :aria-label="labels.regions" role="group">

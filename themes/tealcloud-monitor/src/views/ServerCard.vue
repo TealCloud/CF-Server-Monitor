@@ -298,10 +298,13 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
   min-width: 0;
 }
 
-.resource, .quota, .transfer-rate, .transfer-total {
+.resource, .quota, .transfer-total {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: .35rem;
+}
+
+.resource, .quota, .transfer-rate, .transfer-total {
   align-items: baseline;
   line-height: 1.35;
 }
@@ -311,7 +314,8 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
 .resource.disk { --meter-color: var(--capacity-color); }
 .resource.load { --meter-color: var(--online); }
 
-dt { color: var(--muted); font-size: .77rem; font-weight: 610; }
+dt, .transfer-rate small { color: var(--muted); font-size: .77rem; }
+dt { font-weight: 610; }
 dd { margin: 0; }
 
 dt svg { margin-inline-end: .33rem; vertical-align: -.22em; }
@@ -344,16 +348,22 @@ dt svg { margin-inline-end: .33rem; vertical-align: -.22em; }
 
 .transfer { grid-row: span 2; margin: 0; }
 .transfer-rate {
-  grid-template-columns: auto minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: .2rem;
   color: var(--accent);
 }
 
 .resource dt svg, .transfer dt svg { margin-inline-end: .16rem; }
 .transfer-rate svg { color: var(--accent); }
-.transfer-rate small { display: inline-block; margin-inline-start: .21rem; }
-.transfer-rate strong { font-size: 1.3rem; font-weight: 760; letter-spacing: -.035em; }
-.transfer-rate small, .transfer-total { color: var(--muted); font-size: .72rem; }
-.transfer-total { margin-top: .32rem; }
+.transfer-rate dd { margin-inline-start: auto; white-space: nowrap; }
+.transfer-rate small { display: inline-block; margin-inline-start: .16rem; }
+.transfer-rate strong {
+  font-size: clamp(.9rem, calc(13cqi - 1.25rem), 1.3rem);
+  font-weight: 760;
+  letter-spacing: -.035em;
+}
+.transfer-total { margin-top: .32rem; color: var(--muted); font-size: .72rem; }
 
 .quota { --meter-color: var(--online); }
 .quota-value { font-size: .88rem; font-weight: 730; }
@@ -381,9 +391,15 @@ dt svg { margin-inline-end: .33rem; vertical-align: -.22em; }
 .card-footer dd { font-weight: 640; }
 .card-footer .expired { color: var(--offline); }
 
-@container (max-width: 15rem) {
-  .resource-grid, .transfer-grid { column-gap: .7rem; }
+@container (max-width: 17rem) {
+  .transfer-grid { column-gap: .55rem; }
+  .transfer-rate svg { inline-size: 14px; block-size: 14px; }
+}
+
+@container (max-width: 15.25rem) {
+  .resource-grid { column-gap: .7rem; }
+  .transfer-grid { grid-template-columns: minmax(0, 1fr); }
+  .transfer + .transfer { margin-top: .55rem; }
   dt svg { margin-inline-end: .24rem; }
-  .transfer-rate strong { font-size: 1.16rem; }
 }
 </style>

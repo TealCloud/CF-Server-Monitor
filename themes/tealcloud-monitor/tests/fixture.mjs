@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
@@ -48,47 +49,53 @@ function close(server) {
   });
 }
 
-function fixtureServers(language) {
-  const now = Date.now();
+const gibibyte = 1024 ** 3;
+
+function fixtureServers(language, now) {
   const primary = {
     id: primaryServerId,
     name: primaryServerName,
     server_group: language === 'zh' ? '亚太' : 'Asia Pacific',
     region: 'JP',
-    os: 'Ubuntu 24.04',
-    kernel_version: '6.8.0-60-generic',
-    cpu: 24,
-    cpu_cores: 4,
-    load_avg: '0.8 0.54 0.33',
-    processes: 119,
-    tcp_conn: 24,
-    udp_conn: 7,
-    ip_v4: 1,
-    ip_v6: 1,
-    boot_time: now - 5 * 86_400_000,
+    os: 'Debian GNU/Linux 12 (bookworm)',
+    kernel_version: '6.1.0-42-amd64',
+    arch: 'amd64',
+    virtualization: 'kvm',
+    cpu: 6.8,
+    cpu_cores: 1,
+    cpu_info: 'Intel Xeon Gold 6138 @ 2.00 GHz',
+    load_avg: '0.11 0.09 0.05',
+    processes: 84,
+    tcp_conn: 19,
+    udp_conn: 4,
+    ip_v4: '1',
+    ip_v6: '1',
+    boot_time: now - 7 * 86_400_000,
     expire_date: '2027-08-25',
     price: '117.00',
     billing_cycle: 'quarter',
     currency: '¥',
-    ram_used: 2475,
-    ram_total: 8192,
-    disk_used: 18022,
-    disk_total: 51200,
-    net_in_speed: 160152,
-    net_out_speed: 71024,
-    net_rx: 8.5 * 1024 ** 3,
-    net_tx: 10.25 * 1024 ** 3,
-    net_rx_monthly: 1.25 * 1024 ** 3,
-    net_tx_monthly: 2.5 * 1024 ** 3,
+    ram_used: 388,
+    ram_total: 961,
+    swap_used: 32,
+    swap_total: 512,
+    disk_used: 2242,
+    disk_total: 10138,
+    net_in_speed: Math.round(231.6 * 1024),
+    net_out_speed: 230 * 1024,
+    net_rx: Math.round(15.9 * gibibyte),
+    net_tx: Math.round(17.6 * gibibyte),
+    net_rx_monthly: Math.round(14.2 * gibibyte),
+    net_tx_monthly: Math.round(16.9 * gibibyte),
     traffic_limit: 1000,
     traffic_calc_type: 'max',
     online: true,
     last_updated: now,
     ping: [
-      { ts: now - 180_000, ct: 36, cu: 26, cm: false },
-      { ts: now - 120_000, ct: 40, cu: 22, cm: false },
-      { ts: now - 60_000, ct: 33, cu: 29, cm: false },
-      { ts: now, ct: null, cu: 24, cm: false },
+      { ts: now - 180_000, ct: 127, cu: 162, cm: false },
+      { ts: now - 120_000, ct: 138, cu: 158, cm: false },
+      { ts: now - 60_000, ct: 131, cu: 172, cm: false },
+      { ts: now, ct: null, cu: 164, cm: false },
     ],
     loss: [
       { ts: now - 180_000, ct: 0, cu: 0, cm: false },
@@ -103,11 +110,24 @@ function fixtureServers(language) {
     name: 'Frankfurt Archive',
     server_group: language === 'zh' ? '欧洲' : 'Europe',
     region: 'DE',
-    os: 'Debian 12',
     kernel_version: '6.1.0-33-amd64',
-    cpu: 18,
-    net_rx: 5.25 * 1024 ** 3,
-    net_tx: 3.75 * 1024 ** 3,
+    cpu: 3.2,
+    cpu_cores: 2,
+    cpu_info: 'AMD EPYC 7282 @ 2.80 GHz',
+    load_avg: '0.06 0.05 0.02',
+    processes: 69,
+    tcp_conn: 11,
+    udp_conn: 2,
+    ram_used: 582,
+    ram_total: 1984,
+    swap_used: 0,
+    swap_total: 0,
+    disk_used: 9184,
+    disk_total: 20480,
+    net_rx: 5.25 * gibibyte,
+    net_tx: 3.75 * gibibyte,
+    net_rx_monthly: Math.round(3.8 * gibibyte),
+    net_tx_monthly: Math.round(2.2 * gibibyte),
     price: '12.00',
     billing_cycle: 'year',
     currency: '€',
@@ -122,37 +142,48 @@ function fixtureServers(language) {
   return [primary, secondary];
 }
 
-function fixtureHistory() {
-  const seed = [12, 28, 22, 46, 31, 32, 63, 35, 42, 33, 50, 27, 40, 24];
-  const now = Date.now();
-  return seed.map((cpu, index) => ({
-    timestamp: now - (seed.length - 1 - index) * 40_000,
-    cpu,
-    ram_used: 2000 + cpu * 22,
-    ram_total: 8192,
-    disk_used: 16980 + cpu * 12,
-    disk_total: 51200,
-    net_in_speed: 7200 + cpu * 3200,
-    net_out_speed: 4400 + cpu * 1720,
-    processes: 107 + Math.floor(cpu / 2),
-    tcp_conn: 12 + Math.floor(cpu / 2),
-    udp_conn: 3 + Math.floor(cpu / 6),
-    ping_ct: index === 3 ? null : 15 + Math.floor(cpu / 5),
-    ping_cu: 12 + Math.floor(cpu / 8),
+function fixtureHistory(server, hours, now) {
+  const samples = [0.47, 0.46, 0.65, 0.82, 0.59, 0.5, 0.56, 0.75, 0.94, 0.7, 0.56, 0.53, 0.61, 1];
+  const upload = [0.56, 0.61, 0.53, 0.74, 0.87, 0.63, 0.52, 0.56, 0.72, 0.9, 0.78, 0.69, 0.64, 1];
+  const reads = [0, 4, 0, 104, 288, 56, 0, 0, 720, 2240, 696, 48, 4, 96];
+  const writes = [48, 36, 136, 0, 56, 832, 1216, 256, 100, 248, 40, 320, 192, 480];
+  const start = now - hours * 3_600_000;
+  const span = server.last_updated - start;
+  if (span <= 0) return [];
+  const latencyOffset = server.id === secondaryServerId ? 107 : 0;
+
+  return samples.map((fraction, index) => ({
+    timestamp: Math.round(start + span * index / (samples.length - 1)),
+    cpu: Number((server.cpu * fraction).toFixed(1)),
+    ram_used: server.ram_used - Math.round((1 - fraction) * 41),
+    ram_total: server.ram_total,
+    swap_used: Math.round(server.swap_used * fraction),
+    swap_total: server.swap_total,
+    disk_used: server.disk_used,
+    disk_total: server.disk_total,
+    ...(server.id === primaryServerId ? { disk: { read_bps: reads[index] * 1024, write_bps: writes[index] * 1024 } } : {}),
+    net_in_speed: Math.round(server.net_in_speed * fraction),
+    net_out_speed: Math.round(server.net_out_speed * upload[index]),
+    processes: server.processes - Math.round((1 - fraction) * 8),
+    tcp_conn: Math.round(server.tcp_conn * fraction),
+    udp_conn: Math.round(server.udp_conn * fraction),
+    ping_ct: index === 3 ? null : 114 + Math.round(32 * fraction) + latencyOffset,
+    ping_cu: 141 + Math.round(24 * fraction) + latencyOffset,
     ping_cm: false,
     loss_ct: index === 3 ? null : index % 5 === 0 ? 3 : 0,
-    loss_cu: 0,
+    loss_cu: index === 8 ? 1 : 0,
     loss_cm: false,
   }));
 }
 
-export async function startProbeFixture({ isPublic = true, turnstile = false, crossOrigin = false, language = 'en', showMetadata = true } = {}) {
+export async function startProbeFixture({
+  isPublic = true, turnstile = false, crossOrigin = false,
+  language = 'en', showMetadata = true, detailDelay = 0, historyDelay = 0,
+} = {}) {
   const originalHtml = await readFile(resolve(distribution, 'index.html'), 'utf8');
   const requests = [];
   const connections = [];
   const strayRequests = [];
-  const servers = fixtureServers(language);
-  const history = fixtureHistory();
   const sockets = new WebSocketServer({ noServer: true });
   let verification = 1;
   let nextFailure = null;
@@ -161,7 +192,7 @@ export async function startProbeFixture({ isPublic = true, turnstile = false, cr
 
   const verifiedValue = () => `fixture-verified-${verification}`;
 
-  function respondToApi(request, response, url) {
+  async function respondToApi(request, response, url) {
     if (request.headers.origin === themeOrigin) {
       response.setHeader('Access-Control-Allow-Origin', themeOrigin);
       response.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -223,6 +254,9 @@ export async function startProbeFixture({ isPublic = true, turnstile = false, cr
       return;
     }
 
+    const now = Date.now();
+    const servers = fixtureServers(language, now);
+    const server = servers.find((item) => item.id === id);
     if (path === '/api/servers') {
       sendData(response, {
         servers,
@@ -232,10 +266,14 @@ export async function startProbeFixture({ isPublic = true, turnstile = false, cr
           show_three_net_details: true,
         },
       });
-    } else if (path === '/api/server' && servers.some((server) => server.id === id)) {
-      sendData(response, servers.find((server) => server.id === id));
-    } else if (path === '/api/history/all' && servers.some((server) => server.id === id)) {
-      sendData(response, history);
+    } else if (path === '/api/server' && server) {
+      if (detailDelay) await wait(detailDelay);
+      if (response.destroyed) return;
+      sendData(response, { ...server, sysConfig: { show_tf: showMetadata, long_history_points: 200 } });
+    } else if (path === '/api/history/all' && server) {
+      if (historyDelay) await wait(historyDelay);
+      if (response.destroyed) return;
+      sendData(response, fixtureHistory(server, Number(url.searchParams.get('hours') || 0.167), now));
     } else {
       sendJson(response, 404, { success: false, error: 'Fixture route not found' });
     }
@@ -244,7 +282,7 @@ export async function startProbeFixture({ isPublic = true, turnstile = false, cr
   async function respond(request, response, serveTheme, serveApi) {
     const url = new URL(request.url, 'http://fixture.local');
     if (serveApi && url.pathname.startsWith('/api/')) {
-      respondToApi(request, response, url);
+      await respondToApi(request, response, url);
       return;
     }
     if (serveApi && url.pathname === '/admin') {
@@ -269,7 +307,9 @@ export async function startProbeFixture({ isPublic = true, turnstile = false, cr
       if (file.startsWith(resolve(distribution, 'assets') + sep)) {
         try {
           const asset = await readFile(file);
-          response.writeHead(200, { 'Content-Type': contentTypes[extname(file)] || 'application/octet-stream' });
+          const headers = { 'Content-Type': contentTypes[extname(file)] || 'application/octet-stream' };
+          if (/-[\w-]{8}\.[\w]+$/.test(file)) headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+          response.writeHead(200, headers);
           response.end(asset);
           return;
         } catch (error) {

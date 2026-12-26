@@ -186,6 +186,22 @@ test('私有站点：带 App 口令可查看隐藏服务器，无口令返回 40
   assert.equal((await authorized.json()).id, 'hidden-1');
 });
 
+test('Direct server detail returns the configured traffic visibility even when cached', async () => {
+  resetCaches();
+  const server = { ...createServer('traffic-visibility'), traffic_limit: 1000, net_tx_monthly: 18146236826 };
+  const env = { DB: createDashboardDb([server]) };
+  const request = createRequest('/api/server?id=traffic-visibility');
+
+  for (const [show_tf, expected] of [['true', true], ['false', false], [undefined, false]]) {
+    const response = await handleServerAPI(request, env, { is_public: 'true', show_tf });
+    assert.equal(response.status, 200);
+    const detail = await response.json();
+    assert.equal(detail.sysConfig.show_tf, expected);
+    assert.equal(detail.traffic_limit, server.traffic_limit);
+    assert.equal(detail.net_tx_monthly, server.net_tx_monthly);
+  }
+});
+
 test('公开站点：带 App 口令时列表包含隐藏服务器，无口令时过滤', async () => {
   resetCaches();
   const visible = createServer('visible-1');

@@ -203,6 +203,7 @@ export async function handleServerAPI(request, env, sys) {
   mergeMetricsIntoServer(server, latestMetrics);
   server.latestReportUpdates = realtimeState.latestReportUpdates;
   server.sysConfig = {
+    show_tf: sys.show_tf === 'true',
     long_history_points: Number(normalizeLongHistoryPoints(sys.long_history_points))
   };
   

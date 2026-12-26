@@ -108,10 +108,14 @@ export function createMonitor() {
     window.location.assign(state.adminUrl);
   }
 
+  function canViewSource(source) {
+    return source.config?.is_public || source.config?.authorization;
+  }
+
   function targetSources() {
     if (!view) return [];
     const candidates = view.kind === 'dashboard' ? sources : [sources[view.index]].filter(Boolean);
-    return candidates.filter(source => source.config?.is_public || source.config?.authorization);
+    return candidates.filter(canViewSource);
   }
 
   function openChallenge(source, error = '') {
@@ -258,6 +262,25 @@ export function createMonitor() {
     state.servers = targets.flatMap(source => source.list?.servers ?? []);
   }
 
+  function serverChoiceSources() {
+    return sources.filter(source => canViewSource(source) &&
+      (!source.config.turnstile_enabled || getProof(source)));
+  }
+
+  function loadServerChoices() {
+    const targets = serverChoiceSources();
+    syncList(targets);
+    for (const source of targets) {
+      if (source.list) continue;
+      void loadList(source, Boolean(source.listError))?.then(() => {
+        if (source.listError) source.listAttempted = false;
+        if (view?.kind === 'server' && !lifetime.signal.aborted && !state.challenge && !redirecting) {
+          syncList(serverChoiceSources());
+        }
+      });
+    }
+  }
+
   async function loadPage(job, targets, { force, chart }) {
     const { current, controller } = job;
     const signal = controller.signal;
@@ -295,6 +318,9 @@ export function createMonitor() {
     syncConfig();
     connectView();
     if (chart) void loadHistory();
+    if (current.kind === 'server' && state.server && !state.error && !state.challenge && !redirecting) {
+      loadServerChoices();
+    }
   }
 
   function refreshPage({ force = false, chart = true } = {}) {

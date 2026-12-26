@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { LogOut, Moon, Settings, Sun, TriangleAlert } from 'lucide-vue-next'
 import { createMonitor } from './monitor.js'
@@ -13,7 +13,7 @@ const state = monitor.state
 const config = computed(() => state.config)
 const locale = computed(() => localeFor(config.value?.default_language))
 const labels = computed(() => shellLabels(locale.value))
-const { theme, toggleTheme } = useAppearance(config)
+const { theme, toggleTheme } = useAppearance()
 const themeHasChanged = ref(false)
 const headerHidden = ref(false)
 const scrollThreshold = 20
@@ -21,6 +21,10 @@ let lastScrollY = 0
 let scrollFrame = 0
 const background = computed(() => imageFor(config.value))
 const routeKey = computed(() => `${route.name ?? ''}:${route.params.id ?? ''}:${route.query.source ?? 0}`)
+const routeSource = computed(() => {
+  const index = Number(route.query.source ?? 0)
+  return Number.isSafeInteger(index) && index >= 0 ? index : 0
+})
 const gateKey = computed(() => state.challenge ? `${state.challenge.id}:${state.challenge.siteKey}` : '')
 
 const connectionMessage = computed(() => {
@@ -30,44 +34,24 @@ const connectionMessage = computed(() => {
   return ''
 })
 
-const serverData = computed(() => ({
-  server: state.server,
-  history: state.history,
-  historyHours: state.historyHours,
-  hours: state.hours,
-  config: state.config,
-  locale: locale.value,
-}))
-const displayedDetail = shallowRef(null)
-
-function sameServer(left, right) {
-  return left?.id === right?.id && left?.apiIndex === right?.apiIndex
-}
-
-watch([() => route.name, serverData, () => state.historyError], ([name, detail, historyError]) => {
-  if (name !== 'server') {
-    displayedDetail.value = null
-  } else if (detail.server && (
-    !displayedDetail.value || sameServer(displayedDetail.value.server, detail.server) ||
-    detail.historyHours != null || historyError
-  )) {
-    displayedDetail.value = detail
-  }
-})
-
 const viewProps = computed(() => {
   if (route.name === 'server') {
-    const previous = displayedDetail.value
-    const switchingServer = Boolean(previous && !sameServer(previous.server, state.server) &&
-      !state.error && !state.challenge && !state.authRequired)
+    const loading = state.loading
+    const cached = loading && !state.error && !state.challenge && !state.authRequired
+      ? state.servers.find(server => server.id === route.params.id && server.apiIndex === routeSource.value)
+      : null
     return {
-      ...(switchingServer ? previous : serverData.value),
+      server: state.server ?? cached ?? null,
       servers: state.servers,
-      loading: state.loading,
-      historyLoading: !switchingServer && state.historyLoading,
+      history: state.history,
+      historyHours: state.historyHours,
+      hours: state.hours,
+      config: state.config,
+      locale: locale.value,
+      loading,
+      historyLoading: state.historyLoading,
       error: state.error,
-      historyError: switchingServer ? '' : state.historyError,
-      switchingServer,
+      historyError: state.historyError,
     }
   }
   return {
@@ -82,8 +66,7 @@ const viewProps = computed(() => {
 
 function applyRoute() {
   if (route.name === 'server') {
-    const source = Number(route.query.source ?? 0)
-    monitor.enterServer(String(route.params.id), Number.isSafeInteger(source) && source >= 0 ? source : 0)
+    monitor.enterServer(String(route.params.id), routeSource.value)
   } else if (route.name === 'dashboard') {
     monitor.enterDashboard()
   } else {

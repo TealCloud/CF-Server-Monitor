@@ -4,11 +4,20 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>TealCloud | 探针</title>
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/fugaz-one/files/fugaz-one-latin-400-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource-variable/noto-serif/files/noto-serif-latin-wght-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/noto-serif-sc/files/noto-serif-sc-113-400-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/noto-serif-sc/files/noto-serif-sc-116-400-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/noto-serif-sc/files/noto-serif-sc-117-400-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/noto-serif-sc/files/noto-serif-sc-118-400-normal.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/noto-serif-sc/files/noto-serif-sc-119-400-normal.woff2" />
     <link rel="icon" type="image/x-icon" href="/src/favicon.ico" />
   </head>
   <body>
     <div id="app">
-      <p class="initial-status" role="status">正在加载探针。若页面一直停在这里，请检查主题资源是否可访问。<br />Loading the monitor. If this message persists, check whether the theme assets are reachable.</p>
+      <div class="loading-state initial-status" role="status" aria-label="加载中">
+        <span class="loading-spinner" aria-hidden="true"></span>
+      </div>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>
