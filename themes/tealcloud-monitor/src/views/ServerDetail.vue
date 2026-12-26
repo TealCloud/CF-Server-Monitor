@@ -10,6 +10,7 @@ import { GB, getTrafficUsageBytes, normalizeTrafficLimitGb } from '../../../../s
 import MetricChart from '../components/MetricChart.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import TrafficDirectionIcon from '../components/TrafficDirectionIcon.vue'
+import { nodeNameFont } from '../fonts/node-name-font.js'
 import {
   flagUrl, formatBytes, formatNumber, formatPercent, formatUptime, historyNetworkValue, isOnline,
   loadAverages, megabytes, metricPoints, networkKeys, networkName, numeric, parseGpuInfo, percentage,
@@ -53,6 +54,8 @@ function serverKey(server) {
 }
 
 const otherServers = computed(() => props.servers.filter(server => serverKey(server) !== serverKey(props.server)))
+const nodePickerFont = computed(() => otherServers.value.some(server => nodeNameFont(server.name) === 'node-name--system')
+  ? 'node-name--system' : 'node-name--ui')
 
 function selectServer(event) {
   const next = otherServers.value.find(server => serverKey(server) === event.currentTarget.value)
@@ -344,7 +347,7 @@ const chartGroups = computed(() => {
             height="18"
             @error="$event.currentTarget.hidden = true"
           />
-          <h1 id="server-detail-heading" :aria-label="server?.name ? null : labels.server">{{ server?.name }}</h1>
+          <h1 id="server-detail-heading" :aria-label="server?.name ? null : labels.server" :class="nodeNameFont(server?.name)">{{ server?.name }}</h1>
           <span v-if="server" class="status" :class="{ online }">
             <span aria-hidden="true"></span>{{ online ? labels.online : labels.offline }}
           </span>
@@ -352,7 +355,7 @@ const chartGroups = computed(() => {
 
         <label v-if="server && otherServers.length" class="node-select">
           <span class="sr-only">{{ labels.switchNode }}</span>
-          <select value="" :disabled="loading" @change="selectServer">
+          <select value="" :disabled="loading" :class="nodePickerFont" @change="selectServer">
             <option value="" disabled>{{ labels.switchNode }}</option>
             <option v-for="node in otherServers" :key="serverKey(node)" :value="serverKey(node)">
               {{ node.name || labels.server }} · {{ isOnline(node, now) ? labels.online : labels.offline }}
@@ -597,7 +600,7 @@ h1 {
   letter-spacing: -.035em;
   overflow-wrap: anywhere;
 }
-h2 { font-size: .96rem; font-weight: 750; line-height: 1.35; }
+h2 { font-family: var(--font-ui); font-size: .96rem; font-weight: 750; line-height: 1.35; }
 
 .node-heading img { flex: none; object-fit: cover; border-radius: .18rem; }
 .status {
@@ -680,7 +683,7 @@ h2 { font-size: .96rem; font-weight: 750; line-height: 1.35; }
 }
 
 .detail-row + .detail-row { border-top: 1px solid color-mix(in oklab, var(--border) 64%, transparent); }
-.detail-row dt { color: var(--muted); }
+.detail-row dt { color: var(--muted); font-family: var(--font-ui); }
 .detail-row dt svg {
   margin-inline-end: .35rem;
   color: var(--muted);

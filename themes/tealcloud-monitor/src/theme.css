@@ -1,3 +1,12 @@
+/* Subset of the bundled Noto Serif SC for the monitor interface. See fonts/OFL.txt. */
+@font-face {
+  font-family: 'TealCloud Monitor UI';
+  src: url('./fonts/tealcloud-monitor-ui.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: optional;
+}
+
 :root {
   color-scheme: light;
   --page: #FAF9F5;
@@ -17,7 +26,9 @@
   --track: color-mix(in oklab, var(--text) 11%, var(--surface-muted));
   --nav-border: color-mix(in oklab, var(--palette-border) 40%, transparent);
   --ghost-hover: color-mix(in oklab, var(--text) 10%, transparent);
-  --font-body: 'Noto Serif Variable', 'Noto Serif SC', Georgia, 'Songti SC', SimSun, serif;
+  --font-serif-fallback: Georgia, 'Songti SC', SimSun, serif;
+  --font-ui: 'TealCloud Monitor UI', var(--font-serif-fallback);
+  --font-body: 'Noto Serif Variable', var(--font-ui);
   --font-heading: var(--font-body);
   --overview-label-size: .875rem;
   --font-brand: 'Fugaz One', var(--font-body);
@@ -58,6 +69,9 @@ body {
 button, select { font: inherit; color: inherit; }
 button:not(:disabled) { cursor: pointer; }
 a { color: var(--accent); text-underline-offset: 0.22em; }
+
+.node-name--ui { font-family: var(--font-ui); }
+.node-name--system { font-family: var(--font-serif-fallback); }
 
 .loading-state {
   display: grid;

@@ -170,6 +170,7 @@ const assets = computed(() => {
 
 .summary-label {
   display: flex;
+  font-family: var(--font-ui);
   justify-content: space-between;
   align-items: center;
   gap: .4rem;

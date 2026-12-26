@@ -5,6 +5,9 @@ import { resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
+import { readUiFontCodePoints, requiredUiCodePoints } from '../scripts/build-ui-font.mjs';
+import { uiFontGlyphs } from '../src/fonts/ui-font-glyphs.js';
+import { nodeNameFont } from '../src/fonts/node-name-font.js';
 import {
   fixtureJwt, fixtureTurnstileToken, primaryServerId, primaryServerName, secondaryServerId,
   startProbeFixture,
@@ -222,6 +225,19 @@ const chineseOverviewRows = [
   ['实时带宽', '最近上报', '累计流量', '本月流量'],
 ];
 
+test('the UI preload covers the static repertoire and node names select one font stack', async () => {
+  const encoded = await readUiFontCodePoints();
+  const detected = new Set([...uiFontGlyphs].map(char => char.codePointAt(0)));
+  for (const point of requiredUiCodePoints()) {
+    assert.ok(encoded.has(point), 'Missing glyph in UI preload: ' + String.fromCodePoint(point));
+    assert.ok(detected.has(point), 'Missing glyph in UI coverage table: ' + String.fromCodePoint(point));
+  }
+  assert.ok([...detected].every(point => encoded.has(point)), 'The node name table claims an unavailable glyph');
+  assert.equal(nodeNameFont('Tokyo Relay'), '');
+  assert.equal(nodeNameFont('节点负载 A1'), 'node-name--ui');
+  assert.equal(nodeNameFont('节点𰻞 A1'), 'node-name--system');
+});
+
 test('first-paint summary placeholders align and web fonts are optional', { timeout: 30_000 }, async () => {
   await runScenario({ language: 'zh' }, async ({ page, fixture }) => {
     const deliverBundle = await holdRequest(page, /\/assets\/index-[^/]+\.js$/);
@@ -232,7 +248,7 @@ test('first-paint summary placeholders align and web fonts are optional', { time
       const preloads = await page.locator('link[rel="preload"][as="font"]').evaluateAll(links =>
         links.map(link => ({ url: link.href, crossOrigin: link.crossOrigin })));
       assert.ok(preloads.every(link => link.crossOrigin === 'anonymous'));
-      for (const name of ['fugaz-one-latin-', 'noto-serif-latin-', 'noto-serif-sc-']) {
+      for (const name of ['fugaz-one-latin-', 'noto-serif-latin-', 'tealcloud-monitor-ui-']) {
         assert.ok(preloads.some(link => new URL(link.url).pathname.includes('/assets/' + name)));
       }
       const fontResponse = await fetch(preloads[0].url);
@@ -256,7 +272,7 @@ test('first-paint summary placeholders align and web fonts are optional', { time
           family: rule.style.getPropertyValue('font-family').replaceAll(String.fromCharCode(34), ''),
           display: rule.style.getPropertyValue('font-display'),
         })));
-      for (const family of ['Fugaz One', 'Noto Serif Variable', 'Noto Serif SC']) {
+      for (const family of ['Fugaz One', 'Noto Serif Variable', 'TealCloud Monitor UI']) {
         assert.ok(faces.some(face => face.family === family), 'Missing font family ' + family);
       }
       assert.ok(faces.every(face => face.display === 'optional'));

@@ -11,6 +11,7 @@ import {
 } from '../metrics.js'
 import NodeLatency from '../components/metrics/NodeLatency.vue'
 import TrafficDirectionIcon from '../components/TrafficDirectionIcon.vue'
+import { nodeNameFont } from '../fonts/node-name-font.js'
 
 const props = defineProps({
   server: { type: Object, required: true },
@@ -121,7 +122,7 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
       <div class="card-heading">
         <img v-if="flag" :key="flag" class="flag" :src="flag" :alt="server.region" width="21" height="15" loading="lazy" @error="$event.currentTarget.hidden = true" />
         <h2>
-          <RouterLink :to="serverRoute" :title="labels.detail">
+          <RouterLink :to="serverRoute" :title="labels.detail" :class="nodeNameFont(server.name || labels.server)">
             {{ server.name || labels.server }}<ArrowUpRight :size="14" aria-hidden="true" />
           </RouterLink>
         </h2>
@@ -315,7 +316,7 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
 .resource.load { --meter-color: var(--online); }
 
 dt, .transfer-rate small { color: var(--muted); font-size: .77rem; }
-dt { font-weight: 610; }
+dt { font-family: var(--font-ui); font-weight: 610; }
 dd { margin: 0; }
 
 dt svg { margin-inline-end: .33rem; vertical-align: -.22em; }

@@ -250,7 +250,7 @@ h3 {
   gap: .45rem;
   min-width: 0;
   margin: 0;
-  font: 730 1rem/1.4 var(--font-heading);
+  font: 730 1rem/1.4 var(--font-ui);
 }
 
 h3 svg {
