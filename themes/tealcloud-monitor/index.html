@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-page-fonts="pending">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -8,13 +8,76 @@
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource-variable/noto-serif/files/noto-serif-latin-wght-normal.woff2" />
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/src/fonts/tealcloud-monitor-ui.woff2" />
     <link rel="icon" type="image/x-icon" href="/src/favicon.ico" />
+    <style>
+      html:not([data-page-fonts="ready"]) {
+        background: var(--page, #faf9f5);
+      }
+      html[data-theme="dark"]:not([data-page-fonts="ready"]) {
+        background: var(--page, oklch(28.822% 0.022 277.508));
+        color: var(--text, oklch(97.747% 0.007 106.545));
+        color-scheme: dark;
+      }
+      html:not([data-page-fonts="ready"]) #app {
+        visibility: hidden;
+        opacity: 0;
+      }
+      #font-loading {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: grid;
+        place-items: center;
+        text-align: center;
+        font: 1rem/1.5 system-ui, sans-serif;
+      }
+      html[data-page-fonts="ready"] #font-loading,
+      #font-loading [data-font-message],
+      #font-loading [data-font-retry] {
+        display: none;
+      }
+      html[data-page-fonts="slow"] #font-loading [data-font-message="slow"],
+      html[data-page-fonts="failed"] #font-loading [data-font-message="failed"],
+      html:is([data-page-fonts="slow"], [data-page-fonts="failed"]) #font-loading [data-font-retry] {
+        display: inline-block;
+      }
+      html:is([data-page-fonts="slow"], [data-page-fonts="failed"]) #font-loading .loading-spinner {
+        display: none;
+      }
+      #font-loading .loading-spinner {
+        display: inline-block;
+        box-sizing: border-box;
+        width: 1.8rem;
+        height: 1.8rem;
+        border: .15rem solid #8c3f2733;
+        border-top-color: var(--accent, #8c3f27);
+        border-radius: 50%;
+        animation: monitor-spin .75s linear infinite;
+      }
+      @keyframes monitor-spin { to { transform: rotate(1turn); } }
+      @media (prefers-reduced-motion: reduce) {
+        #font-loading .loading-spinner { animation: none; }
+      }
+      #font-loading [data-font-retry] {
+        padding: .3rem .8rem;
+        border: 1px solid currentColor;
+        border-radius: .4rem;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+    </style>
   </head>
   <body>
-    <div id="app">
-      <div class="loading-state initial-status" role="status" aria-label="加载中">
-        <span class="loading-spinner" aria-hidden="true"></span>
+    <section id="font-loading" class="initial-status">
+      <div>
+        <span class="loading-spinner" role="status" aria-label="正在加载字体"></span>
+        <p data-font-message="slow" role="status">字体加载时间较长。</p>
+        <p data-font-message="failed" role="alert">页面字体或样式加载失败。</p>
+        <button type="button" data-font-retry>重试</button>
       </div>
-    </div>
+    </section>
+    <div id="app"></div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

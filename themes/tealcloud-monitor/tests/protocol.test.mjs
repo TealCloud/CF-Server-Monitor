@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { readUiFontCodePoints, requiredUiCodePoints } from '../scripts/build-ui-font.mjs';
-import { uiFontGlyphs } from '../src/fonts/ui-font-glyphs.js';
+import { detailUiGlyphs, uiFontGlyphs } from '../src/fonts/ui-font-glyphs.js';
 import { nodeNameFont } from '../src/fonts/node-name-font.js';
 import {
   fixtureJwt, fixtureTurnstileToken, primaryServerId, primaryServerName, secondaryServerId,
@@ -224,24 +224,37 @@ const chineseOverviewRows = [
   ['内存', '磁盘', '负载', '运行时长'],
   ['实时带宽', '最近上报', '累计流量', '本月流量'],
 ];
+const detailFontPath = /\/assets\/tealcloud-monitor-detail-[^/]+\.woff2$/;
 
-test('the UI preload covers the static repertoire and node names select one font stack', async () => {
+test('the overview and detail fonts cover the static repertoire without duplicate glyphs', async () => {
   const encoded = await readUiFontCodePoints();
+  const overview = await readUiFontCodePoints('overview');
+  const detail = await readUiFontCodePoints('detail');
   const detected = new Set([...uiFontGlyphs].map(char => char.codePointAt(0)));
   for (const point of requiredUiCodePoints()) {
-    assert.ok(encoded.has(point), 'Missing glyph in UI preload: ' + String.fromCodePoint(point));
+    assert.ok(encoded.has(point), 'Missing glyph in split fonts: ' + String.fromCodePoint(point));
     assert.ok(detected.has(point), 'Missing glyph in UI coverage table: ' + String.fromCodePoint(point));
   }
+  for (const point of requiredUiCodePoints('overview')) {
+    assert.ok(overview.has(point), 'Missing glyph in overview: ' + String.fromCodePoint(point));
+  }
+  assert.ok([...detail].every(point => !overview.has(point)));
+  assert.deepEqual(detail, new Set([...detailUiGlyphs].map(char => char.codePointAt(0))));
   assert.ok([...detected].every(point => encoded.has(point)), 'The node name table claims an unavailable glyph');
   assert.equal(nodeNameFont('Tokyo Relay'), '');
   assert.equal(nodeNameFont('节点负载 A1'), 'node-name--ui');
   assert.equal(nodeNameFont('节点𰻞 A1'), 'node-name--system');
 });
 
-test('first-paint summary placeholders align and web fonts are optional', { timeout: 30_000 }, async () => {
+test('the dashboard waits for its fonts while the list loads independently', { timeout: 30_000 }, async () => {
   await runScenario({ language: 'zh' }, async ({ page, fixture }) => {
+    let detailFontRequests = 0;
+    page.on('request', request => {
+      if (detailFontPath.test(new URL(request.url()).pathname)) detailFontRequests++;
+    });
     const deliverBundle = await holdRequest(page, /\/assets\/index-[^/]+\.js$/);
     const deliverList = await holdRequest(page, url => url.pathname === '/api/servers');
+    const deliverFont = await holdRequest(page, /\/assets\/tealcloud-monitor-ui-[^/]+\.woff2$/);
     try {
       await page.goto(fixture.themeURL, { waitUntil: 'commit' });
       await checkSpinner(page.locator('.initial-status'));
@@ -256,9 +269,17 @@ test('first-paint summary placeholders align and web fonts are optional', { time
       assert.match(fontResponse.headers.get('cache-control'), /immutable/);
       await fontResponse.arrayBuffer();
 
+      const listRequested = page.waitForRequest(request => new URL(request.url()).pathname === '/api/servers');
       deliverBundle();
+      await listRequested;
+      await page.locator('.site-nav').waitFor({ state: 'attached' });
+      assert.equal(await page.locator('.site-nav').isVisible(), false);
+      await checkSpinner(page.locator('.initial-status'));
+      deliverFont();
       await page.getByText('在线节点', { exact: true }).waitFor();
+      await page.locator('html[data-page-fonts="ready"]').waitFor();
       await checkSpinner(page.locator('.dashboard .loading-state'));
+      assert.equal(detailFontRequests, 0, 'The detail font should wait for the overview cards');
       const values = page.locator('.dashboard-summary .summary-value strong');
       assert.deepEqual(await values.allTextContents(), ['—', '—', '—', '—']);
       for (const width of [1440, 390]) {
@@ -267,22 +288,207 @@ test('first-paint summary placeholders align and web fonts are optional', { time
           item.getBoundingClientRect().top - item.closest('.summary-panel').getBoundingClientRect().top));
         assert.ok(Math.max(...offsets) - Math.min(...offsets) < .5, 'Dash offsets at ' + width + 'px: ' + offsets);
       }
-      const faces = await page.evaluate(() => [...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
-        .filter(rule => rule.type === CSSRule.FONT_FACE_RULE).map(rule => ({
-          family: rule.style.getPropertyValue('font-family').replaceAll(String.fromCharCode(34), ''),
-          display: rule.style.getPropertyValue('font-display'),
-        })));
+      const faces = await page.evaluate(() => [...document.fonts]
+        .filter(face => face.status === 'loaded').map(face => face.family.replaceAll('"', '')));
       for (const family of ['Fugaz One', 'Noto Serif Variable', 'TealCloud Monitor UI']) {
-        assert.ok(faces.some(face => face.family === family), 'Missing font family ' + family);
+        assert.ok(faces.includes(family), 'Font unavailable at first display: ' + family);
       }
-      assert.ok(faces.every(face => face.display === 'optional'));
       await page.setViewportSize({ width: 1440, height: 900 });
       await capturePreview(page, 'dashboard-loading');
     } finally {
       deliverBundle();
       deliverList();
+      deliverFont();
     }
     await dashboardReady(page, fixture);
+  });
+});
+
+test('overview preloads the detail font and navigation reuses the request', { timeout: 30_000 }, async () => {
+  await runScenario({ language: 'zh' }, async ({ page, fixture }) => {
+    let attempts = 0;
+    let requested;
+    const firstRequest = new Promise(resolve => { requested = resolve; });
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await page.route(detailFontPath, async route => {
+      if (++attempts === 1) {
+        requested();
+        await held;
+        return route.fulfill({ status: 404 });
+      }
+      return route.continue();
+    });
+    try {
+      await page.goto(fixture.themeURL);
+      await dashboardReady(page, fixture);
+      await firstRequest;
+      const status = page.locator('[data-detail-font-status]');
+      assert.equal(await status.count(), 0);
+      const detailApi = page.waitForRequest(request => new URL(request.url()).pathname === '/api/server');
+      await serverLink(page).click();
+      await detailApi;
+      await checkSpinner(status);
+      assert.equal(attempts, 1);
+      assert.equal(await page.locator('.detail-header').isVisible(), false);
+      release();
+      const retry = status.getByRole('button', { name: '重试' });
+      await retry.waitFor();
+      assert.equal(await page.locator('.detail-header').isVisible(), false);
+      await retry.click();
+      await page.locator('.detail-header').waitFor();
+      assert.equal(attempts, 2);
+
+      await page.locator('.return-link').click();
+      await dashboardReady(page, fixture);
+      assert.equal(await status.count(), 0);
+      await serverLink(page).click();
+      await page.locator('.detail-header').waitFor();
+      assert.equal(await status.count(), 0);
+      assert.equal(attempts, 2);
+    } finally {
+      release();
+    }
+  });
+});
+
+test('a failed dashboard font keeps content hidden and retry reloads it', { timeout: 30_000 }, async () => {
+  await runScenario({ language: 'zh' }, async ({ page, fixture }) => {
+    let fail = true;
+    await page.route(/\/assets\/tealcloud-monitor-ui-[^/]+\.woff2$/, route =>
+      fail ? route.fulfill({ status: 404 }) : route.continue());
+    await page.goto(fixture.themeURL, { waitUntil: 'domcontentloaded' });
+    const retry = page.locator('#font-loading').getByRole('button', { name: '重试' });
+    await retry.waitFor();
+    assert.equal(await page.locator('.site-nav').isVisible(), false);
+    fail = false;
+    await retry.click();
+    await page.locator('html[data-page-fonts="ready"]').waitFor();
+    await dashboardReady(page, fixture);
+  });
+});
+
+test('the overview reveals node labels, protocol metadata, and flags together', { timeout: 30_000 }, async () => {
+  await runScenario({ language: 'zh' }, async ({ page, fixture }) => {
+    const isDebianIcon = url => url.pathname === '/os-icons/os-debian.svg';
+    const isJapanFlag = url => url.pathname === '/flags/jp.svg';
+    const deliverIcon = await holdRequest(page, isDebianIcon);
+    const deliverFlag = await holdRequest(page, isJapanFlag);
+    const iconRequested = page.waitForRequest(request => isDebianIcon(new URL(request.url())));
+    const flagRequested = page.waitForRequest(request => isJapanFlag(new URL(request.url())));
+    const card = page.locator('.server-card').first();
+    const filters = page.locator('.region-filter');
+    const cardFlag = card.locator('img.flag');
+    const filterFlag = filters.locator('img[src$="/flags/jp.svg"]');
+    const meta = card.locator('.server-meta');
+    const icon = meta.locator('.os img');
+    async function assertLayout(width) {
+      await page.setViewportSize({ width, height: 900 });
+      const layout = await meta.evaluate(element => {
+        const badges = element.querySelectorAll('.protocol');
+        const ipv6 = badges[1].getBoundingClientRect();
+        const os = element.querySelector('.os').getBoundingClientRect();
+        const text = element.querySelector('.os span');
+        return {
+          rowOffset: Math.abs((ipv6.y + ipv6.height / 2) - (os.y + os.height / 2)),
+          gap: os.left - ipv6.right,
+          overflow: os.right - element.getBoundingClientRect().right,
+          textWidth: text.clientWidth,
+          textOverflow: getComputedStyle(text).textOverflow,
+        };
+      });
+      assert.ok(layout.rowOffset < 1 && layout.gap >= 0 && layout.overflow < 1 && layout.textWidth > 0,
+        'Operating system layout at ' + width + 'px: ' + JSON.stringify(layout));
+      if (width === 320) assert.equal(layout.textOverflow, 'ellipsis');
+    }
+
+    try {
+      await page.goto(fixture.themeURL, { waitUntil: 'domcontentloaded' });
+      await Promise.all([iconRequested, flagRequested]);
+      await page.getByText('在线节点', { exact: true }).waitFor();
+      assert.equal(await card.isVisible(), false);
+      assert.equal(await filters.isVisible(), false);
+      assert.equal(await meta.locator('.os span').textContent(), 'Debian 12 (bookworm)');
+      assert.equal(await meta.locator('.os').getAttribute('title'), 'Debian GNU/Linux 12 (bookworm)');
+      assert.equal(await icon.evaluate(image => image.complete), false);
+      for (const width of [1440, 1400, 320]) await assertLayout(width);
+
+      deliverFlag();
+      await Promise.all([cardFlag.evaluate(image => image.decode()), filterFlag.evaluate(image => image.decode())]);
+      assert.equal(await card.isVisible(), false);
+      assert.equal(await filters.isVisible(), false);
+    } finally {
+      deliverFlag();
+      deliverIcon();
+    }
+    await dashboardReady(page, fixture);
+    for (const image of [cardFlag, filterFlag, icon]) {
+      assert.equal(await image.isVisible(), true);
+      assert.equal(await image.evaluate(node => node.complete && node.naturalWidth > 0), true);
+    }
+    for (const width of [1440, 1400, 320]) await assertLayout(width);
+    await serverLink(page).click();
+    await page.locator('.detail-overview').getByText('Debian GNU/Linux 12 (bookworm)', { exact: true }).waitFor();
+  });
+});
+
+test('failed and late overview icons leave the text visible', { timeout: 30_000 }, async () => {
+  await runScenario({ language: 'zh' }, async ({ page, fixture }) => {
+    const deliverFlag = await holdRequest(page, url => url.pathname === '/flags/de.svg');
+    await page.route(/\/os-icons\/os-debian\.svg$/, route => route.fulfill({ status: 404 }));
+    const flag = page.locator('.region-filter img[src$="/flags/de.svg"]');
+    const icon = page.locator('.server-card .os img').first();
+    try {
+      await page.goto(fixture.themeURL, { waitUntil: 'commit' });
+      await dashboardReady(page, fixture);
+      assert.equal(await page.getByRole('button', { name: '德国 (DE)' }).isVisible(), true);
+      assert.equal(await page.getByText('Debian 12 (bookworm)', { exact: true }).first().isVisible(), true);
+      assert.equal(await flag.isVisible(), false);
+      assert.equal(await icon.isVisible(), false);
+    } finally {
+      deliverFlag();
+    }
+    await flag.evaluate(image => image.decode());
+    assert.equal(await flag.isVisible(), false);
+  });
+});
+
+test('the detail CPU model and core count stay on one line', { timeout: 30_000 }, async () => {
+  await runScenario({ language: 'zh' }, async ({ page, fixture }) => {
+    const reportedModel = 'Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz';
+    const compactModel = 'Intel Xeon Platinum 8259CL @ 2.50GHz';
+    await page.route(url => url.pathname === '/api/server', async route => {
+      const response = await route.fetch();
+      const server = await response.json();
+      await route.fulfill({ response, json: { ...server, cpu_info: reportedModel, cpu_cores: 2 } });
+    });
+    await page.goto(fixture.themeURL + 'server/' + primaryServerId, { waitUntil: 'commit' });
+    const spec = page.locator('.cpu-spec');
+    await spec.getByText(compactModel, { exact: true }).waitFor();
+    assert.equal(await spec.getAttribute('title'), reportedModel + ' · 2 核');
+    assert.equal(await spec.locator('.cpu-core-count').innerText(), '· 2 核');
+
+    for (const width of [1440, 960, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const layout = await spec.evaluate(element => {
+        const model = element.querySelector('.cpu-model');
+        const count = element.querySelector('.cpu-core-count');
+        const modelRect = model.getBoundingClientRect();
+        const countRect = count.getBoundingClientRect();
+        const specRect = element.getBoundingClientRect();
+        return {
+          sameRow: Math.abs(modelRect.top - countRect.top) < 1,
+          lineHeight: specRect.height <= parseFloat(getComputedStyle(element).lineHeight) + 1,
+          countFits: countRect.left >= modelRect.right && countRect.right <= specRect.right + 1,
+          truncateModel: model.scrollWidth > model.clientWidth,
+          coreWrap: getComputedStyle(count).whiteSpace,
+        };
+      });
+      assert.ok(layout.sameRow && layout.lineHeight && layout.countFits, JSON.stringify({ width, ...layout }));
+      assert.equal(layout.coreWrap, 'nowrap');
+      if (width === 1440) assert.equal(layout.truncateModel, false);
+      if (width === 320) assert.equal(layout.truncateModel, true);
+    }
   });
 });
 

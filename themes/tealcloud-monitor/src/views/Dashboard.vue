@@ -1,7 +1,11 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { flagUrl, useStatusClock } from '../metrics.js'
+import { computed, ref, watch } from 'vue'
+import { isEnabledFlag } from '../../../../src/frontend/utils/server.js'
+import { detailFontState, pageFontsReady, requestDetailFont, useDetailFont, usesDetailGlyphs } from '../font-loading.js'
+import { nodeNameFont } from '../fonts/node-name-font.js'
+import { flagUrl, networkKeys, networkName, useStatusClock } from '../metrics.js'
 import { useSelectionHighlight } from '../useSelectionHighlight.js'
+import DetailFontStatus from '../components/DetailFontStatus.vue'
 import { viewLabels } from './labels.js'
 import DashboardSummary from './DashboardSummary.vue'
 import ServerCard from './ServerCard.vue'
@@ -21,6 +25,8 @@ const labels = computed(() => viewLabels(props.locale))
 const now = useStatusClock(() => props.servers)
 const regionFilter = ref(null)
 const regionFilterBar = ref(null)
+const serverGrid = ref(null)
+const overviewIconsReady = ref(false)
 const regionNames = computed(() => new Intl.DisplayNames(props.locale, { type: 'region', fallback: 'none' }))
 const regions = computed(() => {
   const byRegion = new Map()
@@ -37,13 +43,70 @@ const regions = computed(() => {
 })
 
 const activeRegion = computed(() => regions.value.find(region => region.code === regionFilter.value))
+const visibleServers = computed(() => activeRegion.value?.servers ?? props.servers)
 const regionLayout = computed(() => regions.value.map(region => region.code).join(','))
+const initialIconSources = computed(() => overviewIconsReady.value ? '' : JSON.stringify(
+  visibleServers.value.map(server => [server.id, server.apiIndex, server.region, server.os || server.system]),
+))
 
 const regionHighlight = useSelectionHighlight(regionFilterBar, () => activeRegion.value?.code, regionLayout)
 
 function serverConfig(server) {
   return props.configs[server.apiIndex ?? 0] ?? props.config
 }
+
+const cardFontsNeedDetail = computed(() => props.servers.some(server => {
+  if (nodeNameFont(server.name) === 'node-name--ui' && usesDetailGlyphs(server.name)) return true
+  if ([server.tags, server.os, server.system].some(usesDetailGlyphs)) return true
+  const config = serverConfig(server)
+  return isEnabledFlag(config?.show_three_net_details) &&
+    networkKeys.some(key => usesDetailGlyphs(networkName(config, key, labels.value)))
+}))
+useDetailFont(cardFontsNeedDetail)
+const cardFontsReady = computed(() => !cardFontsNeedDetail.value || detailFontState.value === 'ready')
+
+watch([regionFilterBar, serverGrid, initialIconSources], async ([filter, grid], _, onCleanup) => {
+  if (!filter || !grid || overviewIconsReady.value) return
+  const pending = new Set([
+    ...filter.querySelectorAll('.region-flag'),
+    ...grid.querySelectorAll('.card-header img'),
+  ])
+  let cancelled = false
+  let finishWaiting
+  let timer
+  const deadline = new Promise(resolve => {
+    finishWaiting = resolve
+    timer = setTimeout(resolve, 3000)
+  })
+  onCleanup(() => {
+    cancelled = true
+    finishWaiting()
+  })
+  const decoded = Promise.all([...pending].map(async image => {
+    try {
+      await image.decode()
+    } catch {
+      if (!cancelled) image.hidden = true
+    }
+    pending.delete(image)
+  }))
+  await Promise.race([decoded, deadline])
+  clearTimeout(timer)
+  if (cancelled) return
+  for (const image of pending) image.hidden = true
+  overviewIconsReady.value = true
+}, { flush: 'post' })
+
+watch(() => pageFontsReady.value && overviewIconsReady.value && props.servers.length > 0 && detailFontState.value === 'idle', (ready, _, onCleanup) => {
+  if (!ready) return
+  // Give the overview cards a paint before starting the background request.
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(() => {
+      if (detailFontState.value === 'idle') requestDetailFont()
+    })
+  })
+  onCleanup(() => cancelAnimationFrame(frame))
+}, { immediate: true, flush: 'post' })
 </script>
 
 <template>
@@ -68,7 +131,7 @@ function serverConfig(server) {
     </div>
     <p v-else-if="!servers.length && !error" class="notice">{{ labels.noServers }}</p>
 
-    <div v-if="servers.length" ref="regionFilterBar" class="region-filter" :aria-label="labels.regions" role="group">
+    <div v-if="servers.length" ref="regionFilterBar" class="region-filter" :class="{ 'overview-icons-pending': !overviewIconsReady }" :aria-label="labels.regions" role="group">
       <span v-if="regionHighlight" class="region-filter-highlight" :style="regionHighlight" aria-hidden="true"></span>
       <button type="button" :aria-pressed="!activeRegion" @click="regionFilter = null">{{ labels.total }}</button>
       <button
@@ -84,8 +147,9 @@ function serverConfig(server) {
         <span>{{ region.code }}</span>
       </button>
     </div>
-    <ul v-if="servers.length" class="dashboard-grid server-grid">
-      <li v-for="server in activeRegion?.servers ?? servers" :key="(server.apiIndex || 0) + ':' + server.id">
+    <DetailFontStatus v-if="!cardFontsReady" :locale="locale" />
+    <ul v-if="servers.length" v-show="cardFontsReady" ref="serverGrid" class="dashboard-grid server-grid" :class="{ 'overview-icons-pending': !overviewIconsReady }">
+      <li v-for="server in visibleServers" :key="(server.apiIndex || 0) + ':' + server.id">
         <ServerCard :server="server" :config="serverConfig(server)" :labels="labels" :locale="locale" :now="now" />
       </li>
     </ul>
@@ -104,6 +168,8 @@ function serverConfig(server) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: .85rem;
 }
+
+.overview-icons-pending { visibility: hidden; }
 
 .region-filter {
   --filter-radius: 1rem;

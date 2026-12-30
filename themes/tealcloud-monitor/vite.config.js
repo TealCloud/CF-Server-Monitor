@@ -18,7 +18,12 @@ function themeFonts(assetsDir) {
       if (!/\/@fontsource(?:-variable)?\//.test(id) || !id.endsWith('.css')) return
       return source
         .replace(/,\s*url\([^)]*\.woff\)\s+format\(['"]woff['"]\)/g, '')
-        .replace(/font-display:\s*swap\b/g, 'font-display: optional')
+    },
+    transformIndexHtml: {
+      order: 'post',
+      // Download the application CSS without delaying the inline loading screen.
+      handler: html => html.replace(/<link\b[^>]*>/g, tag =>
+        tag.replace(/\brel="stylesheet"/, 'rel="preload" as="style" data-font-stylesheet')),
     },
     generateBundle() {
       for (const [name, packageName] of Object.entries(fonts)) {

@@ -144,6 +144,13 @@ const cores = computed(() => {
   const count = numeric(props.server?.cpu_cores)
   return count > 0 ? formatNumber(count, props.locale, 0) + ' ' + labels.value.cores : ''
 })
+const cpuModel = computed(() => String(props.server?.cpu_info ?? '').trim())
+const compactCpuModel = computed(() => cpuModel.value
+  .replace(/\((?:R|TM)\)|[®™]/gi, '')
+  .replace(/\s+CPU(?=\s*(?:@|$))/i, '')
+  .replace(/\s+/g, ' ')
+  .trim() || cpuModel.value)
+const cpuDescription = computed(() => [cpuModel.value, cores.value].filter(Boolean).join(' · '))
 const systemRows = computed(() => {
   const server = props.server
   const protocols = [
@@ -151,7 +158,6 @@ const systemRows = computed(() => {
     isEnabledFlag(server?.ip_v6) && 'IPv6',
   ].filter(Boolean).join(' / ')
   return [
-    { label: 'CPU', icon: Cpu, value: [server?.cpu_info, cores.value].filter(Boolean).join(' · ') },
     { label: labels.value.operatingSystem, icon: Monitor, value: server?.os || server?.system },
     { label: labels.value.kernelVersion, icon: Terminal, value: String(server?.kernel_version || '').trim() },
     { label: 'IP', icon: Network, value: protocols },
@@ -380,6 +386,14 @@ const chartGroups = computed(() => {
           <section class="detail-summary">
             <h2>{{ labels.system }}</h2>
             <dl>
+              <div class="detail-row">
+                <dt><Cpu :size="15" aria-hidden="true" />CPU</dt>
+                <dd class="cpu-spec" :title="cpuDescription || undefined">
+                  <span v-if="compactCpuModel" class="cpu-model">{{ compactCpuModel }}</span>
+                  <span v-if="cores" class="cpu-core-count">{{ compactCpuModel ? '· ' + cores : cores }}</span>
+                  <span v-else-if="!compactCpuModel">—</span>
+                </dd>
+              </div>
               <div v-for="row in systemRows" :key="row.label" class="detail-row">
                 <dt><component :is="row.icon" :size="15" aria-hidden="true" />{{ row.label }}</dt>
                 <dd>{{ row.value || '—' }}</dd>
@@ -697,6 +711,23 @@ h2 { font-family: var(--font-ui); font-size: .96rem; font-weight: 750; line-heig
   overflow-wrap: anywhere;
 }
 
+.cpu-spec {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: .28rem;
+}
+
+.cpu-model {
+  min-width: 0;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cpu-core-count { flex: none; white-space: nowrap; }
+
 .direction-pair {
   display: flex;
   flex-wrap: wrap;
@@ -850,7 +881,7 @@ h2 { font-family: var(--font-ui); font-size: .96rem; font-weight: 750; line-heig
 }
 
 @media (max-width: 29rem) {
-  .detail-summary:first-child .detail-row:nth-child(-n + 2) dd { min-block-size: 2lh; }
+  .detail-summary:first-child .detail-row:nth-child(2) dd { min-block-size: 2lh; }
 }
 
 @media (max-width: 22rem) {

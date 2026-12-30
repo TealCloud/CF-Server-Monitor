@@ -4,7 +4,7 @@
   src: url('./fonts/tealcloud-monitor-ui.woff2') format('woff2');
   font-style: normal;
   font-weight: 400;
-  font-display: optional;
+  font-display: swap;
 }
 
 :root {
@@ -78,7 +78,6 @@ a { color: var(--accent); text-underline-offset: 0.22em; }
   min-block-size: 5rem;
   place-items: center;
 }
-.initial-status { min-block-size: 100svh; }
 .loading-spinner {
   display: inline-block;
   inline-size: var(--spinner-size, 1.8rem);

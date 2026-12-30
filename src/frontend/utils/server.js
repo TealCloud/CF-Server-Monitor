@@ -287,3 +287,13 @@ export function formatBillingPrice(server, lang = 'zh') {
 
   return `${currency}${price}/${cycleLabel}`;
 }
+
+export function formatSystemOs(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return 'N/A';
+  return raw
+    .replace(/\s+gnu\/linux(?=\s|$)/gi, '')
+    .replace(/\s+linux(?=\s|$)/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim() || raw;
+}

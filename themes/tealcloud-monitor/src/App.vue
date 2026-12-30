@@ -5,9 +5,13 @@ import { LogOut, Moon, Settings, Sun, TriangleAlert } from 'lucide-vue-next'
 import { createMonitor } from './monitor.js'
 import { imageFor, localeFor, useAppearance } from './appearance.js'
 import { shellLabels } from './labels.js'
+import { detailFontState, useDetailFont } from './font-loading.js'
+import DetailFontStatus from './components/DetailFontStatus.vue'
 import TurnstileGate from './components/TurnstileGate.vue'
 
 const route = useRoute()
+const detailRoute = computed(() => route.name === 'server')
+useDetailFont(detailRoute)
 const monitor = createMonitor()
 const state = monitor.state
 const config = computed(() => state.config)
@@ -179,7 +183,8 @@ onBeforeUnmount(() => {
               {{ state.status === 'timeout' ? labels.continue : labels.retry }}
             </button>
           </aside>
-          <RouterView v-slot="{ Component }">
+          <DetailFontStatus v-if="detailRoute && detailFontState !== 'ready'" :locale="locale" />
+          <RouterView v-else v-slot="{ Component }">
             <component
               :is="Component"
               :key="route.name"

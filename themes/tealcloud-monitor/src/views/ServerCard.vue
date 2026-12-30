@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import {
   ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, CircleDollarSign, Clock3, Cpu, Database, Gauge, HardDrive, MemoryStick,
 } from 'lucide-vue-next'
-import { formatBillingPrice, isEnabledFlag } from '../../../../src/frontend/utils/server.js'
+import { formatBillingPrice, formatSystemOs, isEnabledFlag } from '../../../../src/frontend/utils/server.js'
 import { GB, getTrafficUsageBytes, normalizeTrafficLimitGb } from '../../../../src/utils/traffic.js'
 import {
   byteAmount, flagUrl, formatBytes, formatNumber, formatUptime, isOnline, loadAverages,
@@ -25,6 +25,7 @@ const online = computed(() => isOnline(props.server, props.now))
 const flag = computed(() => flagUrl(props.server))
 const osIcon = computed(() => osIconUrl(props.server))
 const operatingSystem = computed(() => props.server.os || props.server.system)
+const operatingSystemLabel = computed(() => formatSystemOs(operatingSystem.value))
 const tags = computed(() => String(props.server.tags || '').split(',').map(tag => tag.trim()).filter(Boolean))
 const serverRoute = computed(() => ({
   name: 'server',
@@ -120,7 +121,7 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
   <article class="server-card" :aria-label="server.name || labels.server">
     <header class="card-header">
       <div class="card-heading">
-        <img v-if="flag" :key="flag" class="flag" :src="flag" :alt="server.region" width="21" height="15" loading="lazy" @error="$event.currentTarget.hidden = true" />
+        <img v-if="flag" :key="flag" class="flag" :src="flag" :alt="server.region" width="21" height="15" @error="$event.currentTarget.hidden = true" />
         <h2>
           <RouterLink :to="serverRoute" :title="labels.detail" :class="nodeNameFont(server.name || labels.server)">
             {{ server.name || labels.server }}<ArrowUpRight :size="14" aria-hidden="true" />
@@ -135,8 +136,8 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
         <span v-if="isEnabledFlag(server.ip_v6)" class="chip protocol">IPv6</span>
         <span v-for="(tag, index) in tags" :key="index" class="chip">{{ tag }}</span>
         <span v-if="operatingSystem" class="os" :title="operatingSystem">
-          <img :key="osIcon" :src="osIcon" alt="" width="15" height="15" loading="lazy" @error="$event.currentTarget.hidden = true" />
-          <span>{{ operatingSystem }}</span>
+          <img :key="osIcon" :src="osIcon" alt="" width="15" height="15" @error="$event.currentTarget.hidden = true" />
+          <span>{{ operatingSystemLabel }}</span>
         </span>
       </div>
     </header>
@@ -282,7 +283,14 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
   background: color-mix(in oklab, var(--online) 6%, var(--card));
 }
 
-.os { display: inline-flex; gap: .3rem; align-items: center; min-width: 0; margin-left: auto; }
+.os {
+  display: inline-flex;
+  flex: 1 1 5.5rem;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .3rem;
+  min-width: 0;
+}
 .os span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .os img { flex-shrink: 0; }
 

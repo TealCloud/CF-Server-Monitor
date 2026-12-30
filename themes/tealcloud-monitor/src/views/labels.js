@@ -128,6 +128,7 @@ const labels = {
 }
 
 export const viewLabels = locale => labels[locale] || labels.en
+export const viewLabelLocales = Object.keys(labels)
 
 export function periodLabel(hours, locale) {
   let value = hours

@@ -386,6 +386,7 @@ import { TIME, DEFAULT_SITE_TITLE, STORAGE, LATENCY_WINDOW } from '../utils/cons
 import { normalizeTimestamp as normalizeMetricTimestamp } from '../utils/time.js'
 import { normalizeDashboardView, normalizeDisplayMode, resolveDisplayMode } from '../utils/displayMode.js'
 import { getPlaybackElapsedMs, resolvePlaybackCursor } from '../utils/playback.js'
+import { formatSystemOs } from '../utils/server.js'
 import { getMikusAssetUrl, isMikusThemeEnabled, normalizeThemeOptions, setMikusThemeClass } from '../utils/themeOptions.js'
 import {
   CURRENCY_SYMBOLS,
@@ -694,16 +695,6 @@ const formatConnCount = (value) => {
 }
 
 const formatConnPair = (server) => `${formatConnCount(server.tcp_conn)} / ${formatConnCount(server.udp_conn)}`
-
-const formatSystemOs = (value) => {
-  const raw = String(value || '').trim()
-  if (!raw) return 'N/A'
-  return raw
-    .replace(/\s+gnu\/linux(?=\s|$)/gi, '')
-    .replace(/\s+linux(?=\s|$)/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim() || raw
-}
 
 const getUpdateTime = (lastUpdated) => {
   if (!lastUpdated) return '-'

@@ -11,7 +11,7 @@ export const primaryServerId = '11111111-1111-4111-8111-111111111111';
 export const secondaryServerId = '22222222-2222-4222-8222-222222222222';
 export const primaryServerName = 'Tokyo Relay';
 
-const distribution = fileURLToPath(new URL('../dist', import.meta.url));
+const defaultDistribution = fileURLToPath(new URL('../dist', import.meta.url));
 const mount = '/theme/';
 const contentTypes = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
@@ -179,6 +179,7 @@ function fixtureHistory(server, hours, now) {
 export async function startProbeFixture({
   isPublic = true, turnstile = false, crossOrigin = false,
   language = 'en', showMetadata = true, detailDelay = 0, historyDelay = 0,
+  distribution = process.env.CFSM_THEME_DIST || defaultDistribution,
 } = {}) {
   const originalHtml = await readFile(resolve(distribution, 'index.html'), 'utf8');
   const requests = [];
@@ -319,6 +320,11 @@ export async function startProbeFixture({
     }
     if (flags[url.pathname]) {
       response.writeHead(200, { 'Content-Type': 'image/svg+xml' }).end(flags[url.pathname]);
+      return;
+    }
+    if (url.pathname === '/os-icons/os-debian.svg') {
+      const icon = await readFile(new URL('../../../public/os-icons/os-debian.svg', import.meta.url));
+      response.writeHead(200, { 'Content-Type': 'image/svg+xml' }).end(icon);
       return;
     }
     if (/^\/(flags\/|os-icons\/|favicon\.)/.test(url.pathname)) {
