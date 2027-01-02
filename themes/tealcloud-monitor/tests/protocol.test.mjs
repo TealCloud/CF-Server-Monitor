@@ -667,6 +667,18 @@ test('Chinese appearance and responsive history view', { timeout: 30_000 }, asyn
     assert.equal(await card.getByText('到期', { exact: true }).count(), 1);
     const cards = page.locator('.server-card');
     assert.equal(await cards.getByText(/^(亚太|欧洲)$/).count(), 0);
+    const unlimitedQuota = page.getByRole('article', { name: 'Frankfurt Archive' }).locator('.quota');
+    assert.match(await unlimitedQuota.innerText(), /本月流量\s+3\.8 GiB\s+不限流量/);
+    const quotaMeters = await cards.locator('.quota .meter').evaluateAll(meters => meters.map(meter => {
+      const { y, height } = meter.getBoundingClientRect();
+      const color = getComputedStyle(meter.firstElementChild || meter).backgroundColor;
+      return { y, height, color };
+    }));
+    assert.equal(quotaMeters.length, 2);
+    assert.equal(quotaMeters[0].y, quotaMeters[1].y);
+    assert.equal(quotaMeters[0].height, quotaMeters[1].height);
+    assert.notEqual(quotaMeters[0].color, quotaMeters[1].color);
+    assert.equal(quotaMeters[1].color, 'rgb(119, 37, 207)');
     const trackPositions = elements => elements.map(element => {
       const { x, width } = element.getBoundingClientRect();
       return { x, width };

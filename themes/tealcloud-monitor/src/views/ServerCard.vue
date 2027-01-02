@@ -90,7 +90,6 @@ const monthly = computed(() => {
   const { net_rx_monthly: rx, net_tx_monthly: tx, traffic_limit, traffic_calc_type } = props.server
   const limit = normalizeTrafficLimitGb(traffic_limit) * GB
   const used = numeric(rx) == null && numeric(tx) == null ? null : getTrafficUsageBytes(rx, tx, traffic_calc_type)
-  if (!limit && used == null) return null
   return {
     limit,
     used,
@@ -170,11 +169,12 @@ const price = computed(() => isEnabledFlag(props.config?.show_price) ? formatBil
       <dl v-if="monthly" class="quota">
         <dt><Database :size="16" aria-hidden="true" />{{ monthly.limit ? labels.remainingTraffic : labels.traffic }}</dt>
         <dd class="quota-value">{{ formatBytes(monthly.limit ? monthly.remaining : monthly.used, locale) }}</dd>
-        <dd v-if="monthly.limit" class="quota-detail" :title="labels.traffic">
-          {{ formatBytes(monthly.used, locale) }} / {{ formatBytes(monthly.limit, locale) }}
+        <dd class="quota-detail" :title="labels.traffic">
+          <template v-if="monthly.limit">{{ formatBytes(monthly.used, locale) }} / {{ formatBytes(monthly.limit, locale) }}</template>
+          <template v-else>{{ labels.unlimitedTraffic }}</template>
         </dd>
-        <dd v-if="monthly.limit" class="meter" aria-hidden="true">
-          <span :style="{ width: (monthly.percent ?? 0) + '%' }"></span>
+        <dd class="meter" :class="{ 'meter--unlimited': !monthly.limit }" aria-hidden="true">
+          <span v-if="monthly.limit" :style="{ width: (monthly.percent ?? 0) + '%' }"></span>
         </dd>
       </dl>
 
@@ -377,6 +377,7 @@ dt svg { margin-inline-end: .33rem; vertical-align: -.22em; }
 .quota { --meter-color: var(--online); }
 .quota-value { font-size: .88rem; font-weight: 730; }
 .quota-detail { margin-top: .22rem; text-align: right; }
+.meter--unlimited { background: #7725CF; }
 
 .card-footer {
   display: grid;
